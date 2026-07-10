@@ -1,1858 +1,633 @@
 <!-- ============================================================
-  HUYEN CHATBOT WIDGET v2 - TRO LY AI IDECO PHARMA
-  Phat trien boi MTRIET
+     QWEN BOT - WIDGET CHATBOT NHÚNG WEBSITE (IDECO)
+     ------------------------------------------------------------
+     CÁCH NHÚNG: copy toàn bộ thẻ <script> bên dưới, dán ngay
+     trước </body> của trang cần nhúng. Không cần sửa gì thêm.
 
-  CACH NHUNG:
-    Copy toan bo khoi ma tu dong SCRIPT-BEGIN den SCRIPT-END
-    dan vao truoc the dong body cua trang web.
+     - Shadow DOM cách ly hoàn toàn: KHÔNG đụng id/css của trang.
+     - Icon nổi "QWEN" góc phải dưới -> bấm mở popup chat.
+     - Đính kèm ẢNH (phân tích bằng qwen-vl-max) & PDF (trích text
+       bằng pdf.js rồi phân tích).
+     - Chế độ: Chat thường / DeepResearch / Tạo ảnh / Tạo video.
+     - Cài đặt: Instruction hệ thống, API key, Region, lưu localStorage.
 
-  CAU HINH: xem muc CONFIG ben trong (API key, vi tri icon, mau sac...)
-  File nay cung mo truc tiep tren trinh duyet de test duoc.
+     LƯU Ý BẢO MẬT: API key nằm phía client sẽ bị lộ cho người xem
+     trang. Chỉ dùng cho trang nội bộ, và nên đặt quota cho key.
 
-  AN TOAN GIAO DIEN: toan bo UI nam trong Shadow DOM, chi 1 the div
-  duy nhat duoc them vao body voi id da namespaced. Khong ghi de bien
-  toan cuc, khong sua CSS trang chu, khong dung id/class trung lap.
-============================================================ -->
-<!-- SCRIPT-BEGIN -->
+     LƯU Ý CORS: nếu console báo lỗi CORS khi gọi dashscope, cần
+     dựng proxy (Cloudflare Worker) forward request và đổi
+     QWB_CONFIG.proxyBase bên dưới thành URL proxy.
+     ============================================================ -->
 <script>
-(function(){
+(function () {
   'use strict';
-  if (window.__MTRIET_HUYEN_BOT__) return;
-  window.__MTRIET_HUYEN_BOT__ = true;
+  if (window.__QWB_LOADED__) return; window.__QWB_LOADED__ = true;
 
-  /* ==========================================================
-     ============        BẢNG CẤU HÌNH (CONFIG)      ===========
-     ========================================================== */
-  var CONFIG = {
-    /* --- 1. API --- */
-    API_KEY: 'AQ.Ab8RN6LMn9kvbDiXjtEWl0-70UGNKBcWX64VD668CtEs2NYwVA',   // Lấy tại https://aistudio.google.com/apikey
-    MODEL:   'gemini-2.5-flash',              // Model đọc được cả text + ảnh + PDF
+  /* Chờ DOM sẵn sàng — cho phép dán script ở <head> hoặc bất kỳ đâu */
+  function qwbBoot() {
+    if (!document.body) { setTimeout(qwbBoot, 50); return; }
+    try { qwbInit(); console.log('[QWEN Bot] ✅ Đã khởi tạo widget.'); }
+    catch (err) { console.error('[QWEN Bot] ❌ Lỗi khởi tạo:', err); }
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', qwbBoot);
+  } else { qwbBoot(); }
 
-    /* --- 2. Thương hiệu --- */
-    BOT_NAME: 'Huyền',
-    TITLE:    'HUYỀN - TRỢ LÝ BGĐ IDECO',
-    SUBTITLE: 'Tư vấn quy định • quy trình • nghiệp vụ',
-    FOOTER:   'ỨNG DỤNG ĐƯỢC PHÁT TRIỂN BỞI MTRIET',
-    WELCOME:  'Dạ thưa ai đầu dây ạ, để Huyền tiện xưng hô. Huyền sẵn sàng hỗ trợ các quy định, quy trình và nghiệp vụ của IDECO Pharma ạ! Bạn có thể gửi kèm file PDF, ảnh hoặc văn bản để Huyền phân tích, và bật/tắt công tắc phía trên để đổi giữa chế độ CHUYÊN GIA và TỰ DO nhé.',
+  function qwbInit() {
 
-    /* --- 3. VỊ TRÍ ICON CHAT (chỉnh ở đây) ---
-       ICON_BOTTOM : khoảng cách từ đáy màn hình  -> tăng số = icon LÊN CAO
-       ICON_SIDE   : khoảng cách từ cạnh trái/phải
-       ICON_SIZE   : đường kính icon
-       POSITION    : 'right' hoặc 'left'
-       PANEL_GAP   : khoảng hở giữa icon và popup                       */
-    ICON_BOTTOM: 90,     // px  (mặc định 22 -> đã nâng lên 90)
-    ICON_SIDE:   22,     // px
-    ICON_SIZE:   62,     // px
-    POSITION:    'right',
-    PANEL_GAP:   14,     // px
-
-    /* Riêng cho màn hình điện thoại (<=480px) */
-    ICON_BOTTOM_MOBILE: 80,
-    ICON_SIDE_MOBILE:   16,
-
-    /* --- 4. Màu sắc --- */
-    PRIMARY: '#0e7490',
-    ACCENT:  '#06b6d4',
-
-    /* --- 5. Chế độ phản hồi ---
-       'expert' = CHUYÊN GIA: chỉ trả lời dựa trên Kho tri thức IDECO
-       'free'   = TỰ DO   : trò chuyện mọi chủ đề (vẫn ưu tiên Kho tri thức nếu câu hỏi liên quan IDECO) */
-    DEFAULT_MODE: 'expert',
-    REMEMBER_MODE: true,     // Ghi nhớ lựa chọn chế độ vào localStorage của trình duyệt
-
-    /* --- 6. Firebase Realtime Database (dùng chung với app AI Studio gốc) ---
-       Dữ liệu kho tri thức bổ sung lưu tại node: ideco_knowledge_base */
-    FIREBASE: {
-      apiKey: "AIzaSyBS4vpfEOAgoFKKIij7BYUf5MrNytEvy2k",
-      authDomain: "minhtriet-bb978.firebaseapp.com",
-      databaseURL: "https://minhtriet-bb978-default-rtdb.firebaseio.com",
-      projectId: "minhtriet-bb978",
-      storageBucket: "minhtriet-bb978.firebasestorage.app",
-      messagingSenderId: "359715831590",
-      appId: "1:359715831590:web:ec62dc236227b3a4110be7"
-    },
-    KB_NODE: 'ideco_knowledge_base',          // Node RTDB chứa kho tri thức bổ sung
-    ADMIN_PASSWORDS: ['minhtriet1973'],       // Mật khẩu vào trang Cài đặt
-    REMEMBER_LOGIN: true,                     // Ghi nhớ đăng nhập admin trên máy này
-
-    /* --- 7. Upload file --- */
-    MAX_FILE_MB: 12,     // Giới hạn dung lượng mỗi file
-    MAX_FILES:   4       // Số file tối đa mỗi lượt gửi
+  /* ================== CẤU HÌNH MẶC ĐỊNH ================== */
+  var QWB_CONFIG = {
+    apiKey: 'sk-ws-H.XMPEHE.zFCp.MEUCIQDf30KMx4b-13d5ibhBq2W9ScDLHRCATdsiisRUbnjQBgIgL184Kc7LacYU9ZO5mfUW1C01oS0Zb_QcvchZhWJSJUc',
+    region: 'intl',                       // 'intl' | 'cn'
+    proxyBase: '',                        // vd 'https://proxy.example.workers.dev' nếu bị CORS
+    modelChat: 'qwen-plus',
+    modelVision: 'qwen-vl-max',
+    modelResearch: 'qwen-max',
+    modelImage: 'wan2.2-t2i-flash',
+    modelVideo: 'wan2.2-t2v-plus',
+    instruction: 'Bạn là trợ lý AI của công ty IDECO. Luôn trả lời bằng tiếng Việt, xưng "em", gọi người dùng là "anh/chị". Trả lời ngắn gọn, chính xác, chuyên nghiệp.'
   };
+  QWB_CONFIG.projects = [];        // [{name, instruction}]
+  QWB_CONFIG.activeProject = -1;   // -1 = không dùng project
+  var LS = 'qwb_settings_v1';
+  try {
+    var saved = JSON.parse(localStorage.getItem(LS) || '{}');
+    ['apiKey','region','instruction','proxyBase','modelImage'].forEach(function(k){ if (saved[k]) QWB_CONFIG[k] = saved[k]; });
+    if (Array.isArray(saved.projects)) QWB_CONFIG.projects = saved.projects;
+    if (typeof saved.activeProject === 'number') QWB_CONFIG.activeProject = saved.activeProject;
+  } catch (e) {}
 
-  /* ============ KHO TRI THỨC IDECO (từ app AI Studio) ============ */
-  var KNOWLEDGE_BASE = "\nBỘ QUY ĐỊNH, QUY CHẾ VÀ PHÂN QUYỀN CÔNG TY\n\nIDECO PHARMA \n\nTài liệu ban hành nội bộ - Cập nhật mới nhất\n\nNhằm đảm bảo hoạt động hiệu quả và minh bạch\n\nIDECO QUYẾT TÂM CHUYỂN ĐỔ SỐ AI- CHUYÊN NGHIỆP - HIỆN ĐẠI VÀ NÂNG CÁO HIỆU XUẤT LÀM VIỆC MỚI\n\nVăn hóa công ty\n\nGIAO TIẾP & GIÁ TRỊ CỐT LÕI\n\nTôn trọng giá trị công ty - đồng nghiệp - môi trường làm việc\n\nVăn hóa giao tiếp là một phần không thể thiếu trong văn hóa IDECO – nơi thể hiện rõ bản sắc riêng và tinh thần của chúng ta. Mỗi lời nói, mỗi cách ứng xử đều phản ánh sự tôn trọng với môi trường làm việc, với đồng nghiệp và với những người cùng đồng hành.\n\nKhi chúng ta giao tiếp chuẩn mực – lịch sự – văn minh – tôn trọng, đó không chỉ là phép lịch sự, mà còn là hình ảnh chuyên nghiệp, là cách để mình được mọi người yêu quý và tin tưởng hơn mỗi ngày.\n\nGiá trị cốt lõi IDECO\n\nTinh thần đoàn kết - hợp tác\nChúng ta cùng nhau xây dựng một môi trường làm việc hỗ trợ, chia sẻ và cùng phát triển.\nLuôn đặt mục tiêu chung lên hàng đầu.\nChủ động giúp đỡ đồng nghiệp khi cần.\n\nVăn minh trong giao tiếp - cư xử chuẩn mực\nGiao tiếp rõ ràng, trung thực và tôn trọng là nền tảng cho mọi mối quan hệ.\nLuôn giữ thái độ lịch sự, chuyên nghiệp.\nLắng nghe và thấu hiểu ý kiến của người khác.\n\nĐạo đức nghề nghiệp là thước đo phẩm chất\nSự chính trực và trách nhiệm trong công việc là giá trị cốt lõi của mỗi cá nhân.\nTuân thủ các quy tắc đạo đức.\nChịu trách nhiệm về hành động và lời nói.\n\nVăn hóa công ty IDECO chính là niềm tự hào của mỗi chúng ta – là điều khiến chúng ta khác biệt, khiến mỗi người thấy tự tin, gắn bó và trân trọng công việc mình đang làm. Cùng nhau, chúng ta không chỉ xây dựng công ty, mà còn xây dựng một môi trường làm việc đầy yêu thương, tôn trọng và ý nghĩa.\n\nGIÁM ĐỐC\nNGUYỄN TẤN MINH TRIẾT\n\nI. QUY ĐỊNH CHUNG VỀ THỜI GIAN VÀ VĂN HÓA LÀM VIỆC TẠI IDECO CHÚNG TA\n\nGiờ làm việc chính thức tại Ideco Pharma là từ 8h30 sáng đến 5h30 chiều, áp dụng từ Thứ Hai đến Thứ Sáu. Đây là khung giờ cần thiết để đảm bảo sự phối hợp và hiệu quả công việc tối ưu.\nYêu cầu tất cả nhân viên có mặt đầy đủ và làm việc hiệu quả trong khung giờ quy định.\n\nVăn hóa giao tiếp\nChúng tôi đề cao một môi trường làm việc chuyên nghiệp, nơi văn hóa giao tiếp được xây dựng trên nền tảng của sự chuẩn mực, lịch sự, lễ phép và tôn trọng.\nÁp dụng cho mọi mối quan hệ nội bộ: giữa đồng nghiệp, cấp trên và cấp dưới.\nThực hiện nghiêm túc và chuyên nghiệp khi giao tiếp với đối tác và khách hàng bên ngoài.\n\nChủ động trong công việc\nMỗi nhân viên là một mắt xích quan trọng trong hệ thống, do đó sự chủ động là yếu tố then chốt để đạt được mục tiêu chung:\nNắm rõ mô tả công việc và trách nhiệm cá nhân của mình.\nHiểu rõ và cam kết với các Chỉ số hiệu suất chính (KPI) được giao.\nChủ động xử lý công việc để hoàn thành mục tiêu đã định một cách hiệu quả nhất.\n\nMục tiêu đóng góp\nIdeco Pharma kỳ vọng mỗi nhân viên sẽ có những đóng góp thực sự hiệu quả và thiết thực vào sự phát triển chung của công ty:\nMở rộng và phát triển tệp khách hàng, thị trường mới.\nĐảm bảo tăng trưởng doanh thu bền vững.\nCùng nhau xây dựng môi trường làm việc ngày càng chuyên nghiệp, hiệu quả và gắn kết.\n\nII. QUY ĐỊNH VỀ HỌP ĐỊNH KỲ VÀ NGHỈ PHÉP\n\nHọp định kỳ\nCác cuộc họp định kỳ được tổ chức nhằm đánh giá tiến độ, điều chỉnh kế hoạch và đảm bảo mọi bộ phận đều hướng tới mục tiêu chung:\nHọp cuối tuần (Thứ 6): Đánh giá tổng kết công việc hàng tuần và điều chỉnh kế hoạch cho tuần tiếp theo.\nHọp kinh doanh: Tổ chức định kỳ vào giữa tháng và cuối tháng để theo dõi sát sao tiến độ, tối ưu hóa chiến lược và đạt mục tiêu doanh số.\nHọp quý: Cùng Ban Giám đốc đánh giá tổng thể kết quả kinh doanh, phân tích chiến lược và định hướng phát triển trong quý.\nYêu cầu bắt buộc: Tất cả các bộ phận phải hoàn thành và nộp báo cáo sơ bộ về kết quả công việc/kinh doanh trước mỗi cuộc họp để đảm bảo hiệu quả.\n\nQuy định nghỉ phép\nĐể đảm bảo sự sắp xếp công việc hợp lý và không ảnh hưởng đến hoạt động chung, mọi yêu cầu nghỉ phép cần tuân thủ quy trình sau:\nTất cả yêu cầu nghỉ phép phải được khai báo và xử lý trên hệ thống ERP của công ty.\nNghỉ phép dưới 3 ngày: Yêu cầu được cấp trên trực tiếp xác nhận và duyệt.\nNghỉ phép trên 3 ngày: Báo trước tối thiểu 1 ngày làm việc. Yêu cầu nghỉ phép sẽ do Giám đốc duyệt sau khi có xác nhận từ cấp quản lý trực tiếp.\nLưu ý quan trọng: Việc tuân thủ nghiêm ngặt các quy định về thời gian, văn hóa làm việc, họp định kỳ và nghỉ phép là nền tảng để xây dựng môi trường làm việc chuyên nghiệp, minh bạch và hiệu quả tại IDECO Pharma, góp phần vào sự thành công chung của công ty.\n\nIII. QUY ĐỊNH VỀ KẾ HOẠCH, BÁO CÁO VÀ KPI\n\nLập Kế hoạch - Checklist và Báo cáo\nLập Kế hoạch Tuần - Checklist\nBắt buộc thực hiện trên hệ thống ERP (Menu KPI).\nNội dung này được dùng để đánh giá thành tích KPI tháng của mỗi cán bộ nhân viên về chuyên cần và thực hiện nhiệm vụ.\nKế hoạch cần được khai báo rõ ràng, cụ thể.\n\nNội dung Kế hoạch & Báo cáo\nKế hoạch phải xác định rõ mục tiêu và KPI có thể đo lường được, tránh viết chung chung.\nCác hành động phải cụ thể, chi tiết và liên quan trực tiếp đến mục tiêu.\nMục Báo cáo Cuối Tuần phải được khai báo đầy đủ theo nội dung kế hoạch đã đặt ra và làm căn cứ xem xét đánh giá.\n\nLưu trữ Kế hoạch\nTất cả kế hoạch tuần sẽ được lưu trữ trên hệ thống ERP trong vòng 4 tuần của kỳ tháng.\nHệ thống sẽ tự động xóa sau khi kỳ thanh toán lương kết thúc.\nViệc lưu trữ này là căn cứ quan trọng để đánh giá hoạt động chuyên cần trong quản lý.\n\nĐối tượng & Yêu cầu\nTất cả nhân viên bắt buộc thực hiện kế hoạch tuần.\nCấp quản lý được khuyến khích lập kế hoạch tháng theo yêu cầu của Ban Giám đốc (nếu có).\n\nBáo cáo Giao dịch và Báo cáo Kết quả Cuối kỳ\nBáo cáo Giao dịch Khách hàng\nBắt buộc khai báo trên hệ thống ERP ngay sau khi giao dịch.\nNội dung cần viết rõ ràng, súc tích, thể hiện thông tin hai chiều (đã trao đổi gì, phản hồi ra sao).\nVI PHẠM: Không khai báo hoặc khai báo không đúng yêu cầu có thể bị giảm trừ điểm KPI (từ 5% đến 15%).\n\nBáo cáo Cuối Kỳ\nBáo cáo kết quả đánh giá KPI cá nhân: Nộp trước ngày 5 tháng tiếp theo.\nBáo cáo của bộ phận Kế toán: Nộp trước ngày 9 tháng mới.\nBáo cáo thuế- báo cáo kế toán: phải giữ email và trình bày thuyết minh cho BGĐ nghiệp vụ mới kết thúc.(Nội dung này bắt buột phải thực hiện - quy tránh nhiệm KPI )\nNếu báo cáo KPI cuối kỳ gửi chậm trễ, kỳ thưởng KPI sẽ bị dời sau ngày 15 trong tháng theo kỳ thanh toán chung.\n\nTính Cam kết & Nhiệm vụ\nViệc hoàn thành KPI tốt phụ thuộc vào tính kỷ luật, quyết tâm và năng lực làm việc.\nKhông tuân thủ quy định chung trong kỳ sẽ bị xem xét trừ điểm KPI trong tháng (5% - 10%).\nChi tiết theo mức KPI quy định trong bảng KPI.\n\nBỘ PHẬN KINH DOANH\nTRÁCH NHIỆM - NHIỆM VỤ QUẢN LÝ KINH DOANH THUỘC BAN GIÁM ĐỐC (MS HƯƠNG)\n\nQuản lý Hoạt Động Kinh Doanh\nPhụ trách  kinh doanh tổng thể của công ty.\nQuản lý và triển khai hoạt động kinh doanh theo nhóm hàng (thuốc vs mỹ phẩm/không thuốc), khu vực địa lý và phân khúc khách hàng (nhà thuốc, spa, đại lý, online…).\nĐề xuất các chính sách giá, chiết khấu, khuyến mãi phù hợp cho từng nhóm khách hàng.\nPhối hợp chặt chẽ với các bộ phận liên quan (Quản lý Kế toán Kho vận, Quản lý Kho, Phụ trách kho) để đảm bảo khả năng cung ứng hàng hóa trước khi bán hàng.\n\nQuản lý Danh Mục Khách Hàng\nXây dựng và duy trì mối quan hệ bền vững với khách hàng, đảm bảo sự hài lòng tối đa.\nNắm rõ 100% thông tin khách hàng hiện tại, phân loại theo tiềm năng, mức độ trung thành, rủi ro, hoặc đã ngừng hợp tác.\nDuy trì mối quan hệ chiến lược với khách hàng lớn/chủ chốt cùng Ban Giám đốc.\nXử lý các khiếu nại nghiêm trọng hoặc tình huống vượt thẩm quyền nhân viên.\nTham gia đề xuất chính sách giá đặc biệt cho khách hàng mới hoặc khách VIP.\n\nHỗ Trợ Nhân Viên Kinh Doanh\nHướng dẫn và hỗ trợ đội ngũ kinh doanh đạt được hiệu suất cao nhất.\nHỗ trợ phân công quản lý và giám sát khách hàng, điều phối bán hàng, phân nhóm khách cho nhân viên Phụ trách Điều phối & Phát triển Khách hàng.\nHướng dẫn triển khai công việc theo quy định và định hướng:\nCách tiếp cận khách hàng ngành dược – mỹ phẩm.\nKỹ năng đàm phán, xử lý từ chối và chăm sóc sau bán hàng.\nTuân thủ thông điệp cốt lõi: “Nguồn hàng minh bạch – Tuân thủ GDP – Giao hàng tin cậy”.\nKiểm tra tính chính xác & nhất quán của bảng giá, cam kết giao hàng và chính sách công nợ.\n\nQuản Lý Doanh Thu & Công Nợ\nGiám sát hiệu quả tài chính và đảm bảo dòng tiền ổn định cho công ty.\nTheo dõi doanh thu thực tế so với kế hoạch theo ngày/tuần/tháng.\nPhân tích doanh thu chi tiết theo nhóm hàng (thuốc/mỹ phẩm), nhân viên phụ trách và xu hướng tăng/giảm.\nPhối hợp với kế toán công nợ để giám sát tỷ lệ công nợ quá hạn, phê duyệt hạn mức công nợ và đề xuất ngừng giao hàng khi có rủi ro cao.\nĐảm bảo tỷ lệ thu hồi công nợ đạt mục tiêu của công ty (ví dụ: ≥95% trong 30 ngày).\n\nĐảm Bảo Tuân Thủ & Giá Trị Thương Hiệu\nBảo vệ uy tín và khẳng định vị thế của IDECO trên thị trường.\nĐảm bảo toàn bộ hoạt động kinh doanh phù hợp với tiêu chuẩn GDP (đặc biệt với thuốc), bao gồm:\nKhông hứa hẹn giao hàng nếu không đảm bảo điều kiện bảo quản.\nKhông bán hàng không rõ nguồn gốc.\nDuy trì hình ảnh “IDECO – Phân phối uy tín, minh bạch” trong mọi tương tác với khách hàng.\nBáo cáo kịp thời các rủi ro pháp lý, thanh tra, hàng giả cho Ban Giám đốc.\n\nBáo Cáo & Ra Quyết Định\nCung cấp thông tin chiến lược để Ban Giám đốc đưa ra quyết định kinh doanh hiệu quả.\nLập báo cáo kinh doanh định kỳ (tuần/tháng/quý) cho Giám đốc, bao gồm:\nDoanh thu, lợi nhuận gộp theo nhóm hàng.\nTình hình công nợ.\nĐề xuất chiến lược tiếp theo.\nTham mưu cho Ban Giám đốc về các vấn đề quan trọng như:\nMở rộng thị trường.\nThay đổi chính sách phân phối.\nĐầu tư vào công cụ hỗ trợ bán hàng (CRM, phần mềm…).\n\nBỘ PHẬN KINH DOANH\nTRÁCH NHIỆM - NHIỆM VỤ PHỤ TRÁCH ĐIỀU PHỐI & PHÁT TRIỂN KINH DOANH\n\nI. QUẢN LÝ KHÁCH HÀNG HIỆN TẠI\nHàng ngày\nKiểm tra đơn hàng mới từ khách hàng (qua điện thoại, Zalo, email, form web…)\nXác nhận đơn hàng: Có hàng trong kho? Giá/chính sách còn hiệu lực? Hạn dùng phù hợp?\nPhối hợp với kế toán bán hàng và Phụ trách kho để tạo lệnh xuất kho & hóa đơn\nCập nhật tình trạng đơn hàng cho khách: “Đã xử lý”, “Đang giao”, “Đã giao thành công”\nGhi nhận & xử lý phản hồi / khiếu nại (giao chậm, hàng sai, bao bì…)\nTỔNG HỢP ĐƠN HÀNG DO MÌNH PHỤ TRÁCH TRONG NGÀY GỞI KẾ TOÁN - KHO ĐỂ CHUẨN BỊ HÀNG\n\nHàng tuần\nGọi/ nhắn tin chăm sóc khách hàng định kỳ: Hỏi tình hình tồn kho, nhu cầu đặt hàng, Giới thiệu sản phẩm mới / chương trình khuyến mãi\nCập nhật hồ sơ khách hàng: thông tin liên hệ, loại hình (nhà thuốc, spa, đại lý…), lịch sử mua\nPhối hợp với kế toán công nợ để nhắc thanh toán nếu quá hạn\n\nHàng tháng\nPhân tích doanh số theo khách hàng: top/bottom, tăng trưởng, giảm sâu\nĐề xuất chính sách ưu đãi cá nhân hóa cho khách trung thành hoặc tiềm năng\nTổng hợp nhu cầu sản phẩm từ khách → báo lên quản lý để điều chỉnh nhập hàng\n\nII. PHÁT TRIỂN KHÁCH HÀNG MỚI (Business Development)\nNghiên cứu thị trường\nXác định phân khúc mục tiêu: Thuốc: nhà thuốc lẻ, phòng khám, bệnh viện tư; Mỹ phẩm/không thuốc: spa, salon, cửa hàng mỹ phẩm, đại lý online\nLập danh sách lead tiềm năng theo khu vực (TP.HCM, tỉnh lân cận…)\nPhân tích đối thủ cạnh tranh: họ bán gì? giá ra sao? chính sách thế nào?\n\nTiếp cận & chốt khách\nGửi bảng giá + chính sách phân phối (riêng cho thuốc & mỹ phẩm)\nGặp gỡ trực tiếp / gọi điện / gửi mẫu thử (nếu có)\nTrình bày lợi thế IDECO: Nguồn hàng rõ ràng (Cao Mai, UVS Thái Lan), Tuân thủ GDP → uy tín, an toàn, Giao hàng nhanh, hỗ trợ linh hoạt\nĐàm phán & ký thỏa thuận hợp tác ban đầu (có thể không cần hợp đồng cứng)\n\nChuyển đổi & theo dõi\nHướng dẫn khách cách đặt hàng lần đầu\nĐảm bảo đơn hàng đầu tiên được giao đúng – đủ – nhanh → tạo niềm tin\nĐưa khách mới vào hệ thống chăm sóc định kỳ\nKhai báo hoạt động giao dịch khách hàng trên ERP mỗi phát sinh khách hàng mới\nKhai báo mỗi phát sinh khách hàng mới giao dịch xong\nKiểm tra giao dịch định kỳ trong tuần\nCập nhật nội dung giao dịch báo cáo - mang tính cập nhật tình huống thực tế phát sinh tại thời điểm\n\nIII. ĐIỀU PHỐI NỘI BỘ – KẾT NỐI VỚI CÁC BỘ PHẬN\nLàm cầu nối giữa khách hàng – kho – kế toán – giao nhận:\nVí dụ: Khách cần giao gấp → báo kho ưu tiên xuất → báo giao nhận sắp xếp xe\nCung cấp dự báo đơn hàng cho kho & kế toán (để chuẩn bị hàng & hóa đơn)\nPhản hồi vấn đề tồn kho/lỗi hàng từ khách → phối hợp xử lý với kho & NCC\nCập nhật chính sách giá/khuyến mãi mới từ công ty → truyền đạt đúng cho khách\n\nIV. QUẢN LÝ SẢN PHẨM – HỖ TRỢ BÁN HÀNG\nNắm rõ danh mục sản phẩm:\nThuốc: nguồn gốc, công dụng, giá sỉ, hạn dùng trung bình\nMỹ phẩm: thương hiệu, xuất xứ (Thái Lan), điểm bán chạy, CO/CQ\nCập nhật tình trạng hàng: đang có / sắp về / ngừng kinh doanh\nĐề xuất sản phẩm mới dựa trên nhu cầu thị trường hoặc phản hồi khách\nChuẩn bị tài liệu bán hàng: hình ảnh, mô tả, bảng so sánh, cam kết chất lượng\n\nV. BÁO CÁO & CHỈ TIÊU\nTheo dõi KPI cá nhân: Số khách hàng mới/tháng, Doanh số thuốc / không thuốc, Số đơn hàng do mình lập trong kỳ, Hoàn thành nhiệm vụ\nLập báo cáo tuần/tháng: Danh sách khách mới, Doanh số theo nhóm hàng, Vấn đề phát sinh & đề xuất giải pháp\nTham gia họp kinh doanh định kỳ để góp ý chiến lược phân phối\n\nCHÍNH SÁCH BÁN HÀNG \n\nA. Đối với nhóm Mỹ dược phẩm - Mỹ phẩm\nChính sách này áp dụng cho các sản phẩm Mỹ dược phẩm và Mỹ phẩm, bao gồm: Nhóm UVS nhập khẩu từ Thái Lan, Dầu gội Hamifa sản xuất trong nước.\nQuý khách hàng vui lòng tham khảo danh mục bảng giá chi tiết trong mục \"CÔNG CỤ QUẢN LÝ\" (Icon) trên hệ thống ERP, phần tra cứu dược mỹ phẩm.\nLưu ý chung về giá: Bảng giá trên hệ thống ERP là giá bán lẻ tiêu dùng (đã bao gồm khung thuế VAT tạm tính 8%).\n\n1. Đối tượng: Nhà Thuốc - Shop Bán Lẻ\nMức chiết khấu từ giá tiêu dùng sẽ là bình quân\n35% ( nếu lấy từ 4 SKU/sản phẩm )\n45% ( nếu lấy từ 10SKU/Sản phẩm)\nHỗ trợ đổi trả trong 60 ngày kể từ ngày nhập hàng.\n\n2. Đối với Nhà Phân Phối (NPP)\nCông ty định nghĩa NPP là các công ty dược phẩm, công ty dược mỹ phẩm hoặc đại lý mỹ phẩm có khả năng hợp tác phân phối tại các khu vực tỉnh thành. Công ty cho phép nhiều NPP cùng phân phối trong một khu vực, miễn là không trùng lặp sản phẩm hợp tác.\n2.1. Chính sách chiết khấu cơ bản\nSản phẩm nhóm UVS (nhập khẩu): chiết khấu 50% từ giá bán lẻ.\nDầu gội Hamifa (trong nước): chiết khấu 48% từ giá bán lẻ.\n2.2. Chính sách thưởng doanh thu\nNhà Phân Phối sẽ được hưởng mức thưởng thêm dựa trên giá trị hoặc số lượng đơn hàng, sau khi đã áp dụng chiết khấu thương mại:\nThưởng theo giá trị đặt hàng: Nếu giá trị đặt hàng từ 10 triệu đồng: thưởng thêm 14%. Nếu giá trị đặt hàng từ 16 triệu đồng: thưởng thêm 20%.\nThưởng theo sản lượng (áp dụng cho NPP hợp tác với 1-2 sản phẩm): Nếu đặt hàng 16 sản phẩm cùng loại trở lên: thưởng thêm 14%. Nếu đặt hàng 36 sản phẩm cùng loại trở lên: thưởng thêm 20%.\n2.3. Hỗ trợ đổi trả và bán thử\nChính sách đổi trả và bán thử được áp dụng trong 90 ngày kể từ ngày nhập hàng.\n2.4. Hỗ trợ thanh toán\nCông ty có thể xem xét hỗ trợ 30% - 50% giá trị đơn hàng trong 30 ngày. Phần còn lại của đơn hàng cần được thanh toán trước khi giao hàng.\n\n3. Đối với chuỗi Nhà Thuốc lớn : Áp dụng chung mức giá chào nhóm UVS là giá bán lẻ chiết khấu từ 45% - 50% thương lương từng tình huống cụ thể - Nội dung này cần bàn bạc với cấp quản lý - Ban giám đốc trước khi áp dụng chào hàng cho nhóm chuỗi Mỹ Phẩm- Chuỗi Nhà Thuốc.\n\n4. Chính sách công tác viên: là chính sách bán lẻ cho NT nhưng thưởng theo tổng giá trị đặt hàng cho công tác viên từ 15% -20% - Ký thỏa thuận  cộng tác viên - bảng thỏa thuận hãy tham khảo trên hệ thống ERP\n\nB. Đối với nhóm thuốc\n1. Đối Tượng Áp Dụng và Điều Kiện Mua Hàng\nChính sách này áp dụng cho các đối tác đáp ứng các điều kiện sau:\nKhách hàng phải có giấy phép hoạt động dược phẩm hợp lệ (GPP hoặc GPD). Vui lòng xác nhận thông tin này trước khi thực hiện giao dịch.\nPhải có mã số thuế và đăng ký kinh doanh theo quy định.\nToàn bộ đơn hàng sẽ được xuất hóa đơn VAT 100%.\n\n2. Chính Sách Giá và Chiết Khấu\nToàn bộ danh mục sản phẩm dược phẩm được áp dụng giá niêm yết (giá bán lẻ hoặc giá kê khai trên cổng dược của Bộ Y tế). Mức chiết khấu cụ thể sẽ được áp dụng dựa trên số lượng đặt hàng:\nMức chiết khấu áp dụng cho đơn hàng từ 6 hộp trở lên.\nMức chiết khấu cao hơn áp dụng cho đơn hàng từ 12 hộp trở lên.\nQuý khách hàng vui lòng tham khảo chi tiết các mức chiết khấu trong phần \"Tra cứu danh mục thuốc\" (biểu tượng màu xanh) trên hệ thống ERP.\n\n3. Quy Định Về Thanh Toán\nTất cả đơn hàng phải được xuất hóa đơn 100% theo quy định. ( Ngoài trừ chuỗi NL lớn )\n\n4. Chính Sách Đổi Trả\nSản phẩm dược phẩm không áp dụng chính sách đổi trả.\nDo đó, Quý khách hàng vui lòng kiểm tra kỹ hạn sử dụng, điều kiện bảo quản sản phẩm và quy trình vận chuyển trước khi xác nhận nhận hàng để đảm bảo chất lượng và tính hợp lệ của sản phẩm.\n\n5. Áp Dụng Bảng Giá Chung\nChính sách giá và bảng giá chung tại hệ thống được áp dụng thống nhất cho các đối tượng sau ( vào CÔNG CỤ QL vào meun tra cứu Thuốc - lưu ý đây là ứng dụng tạo báo giá tích hợp\nNhà Thuốc, Công ty Dược phẩm, Đại lý Dược\n\n6. Chính Sách Đặc Biệt Cho Chuỗi Nhà Thuốc Lớn\nĐối với các chuỗi Nhà Thuốc lớn, mức giá chào hàng sẽ căn cứ vào mức chiết khấu cao nhất (áp dụng cho đơn hàng từ 12 hộp) trong bảng giá danh mục.\nGhi chú quan trọng: Khi lập đơn hàng, vui lòng đảm bảo áp dụng đúng mức chiết khấu theo quy định về số lượng mua.\n\nPHÂN QUYỀN VÀ QUY ĐỊNH VỀ KINH DOANH\n1. Phát Triển Khách Hàng (KD)\nMục tiêu khai thác Khách hàng\nNhân viên kinh doanh phải chủ động khai thác khách hàng mới. Ưu tiên việc này mỗi ngày.\nChỉ tiêu hoạt động tối thiểu\nMỗi ngày phải bán được ít nhất 1 sản phẩm. Hoặc gọi điện tương tác và khai báo trên báo cáo giao dịch ERP ít nhất 3 khách hàng trước khi kết thúc ca làm việc.\nĐối tượng Khách hàng\nPhát triển nhà thuốc, chuỗi nhà thuốc, nhà thuốc bệnh viện, phòng khám trên phạm vi không giới hạn khu vực.\nPhát triển khách hàng cấp độ phân phối/đại lý: Phân chia khu vực tùy theo tình hình thực tế. Nhân viên đảm nhiệm sẽ chăm sóc và phát triển mới khách hàng thuộc cấp nhà phân phối trong khu vực.\nPhạm vi quản lý khách hàng & Báo cáo\nMỗi nhân viên được giao một số khách hàng công ty đã khai thác để quản lý. Điểm KPI chăm sóc khách hàng được thiết lập theo chỉ số phát triển đơn hàng.\nNhân viên quản lý nhóm/danh sách khách hàng phải báo cáo hoạt động kinh doanh của nhóm phụ trách trong kỳ báo cáo KPI tháng.\nBáo cáo giao dịch trên ERP: là thước đo năng lực phát triển khách hàng mới, trách nhiệm khai báo và tuân thủ quy định kinh doanh khi đánh giá KPI.\nBáo cáo trên ứng dụng quản lý khách hàng: làm căn cứ đánh giá thành tích quản lý, chăm sóc khách hàng. Yêu cầu tuân thủ thực hiện định kỳ.\n\nQuy Định Tạo Mã Khách Hàng & Sản Phẩm trên ERP\nTạo mã khách hàng (ERP):\nNhà thuốc: DP-NT-TÊN\nCông ty dược Phân phối: DP-PP-TÊN\nChuỗi Nhà thuốc: DP-CNT-TÊN\nĐại lý mỹ phẩm: ĐLMP-TÊN\nCộng tác viên: CTV-TÊN\nKhách hàng mới do nhân viên khai thác phải thêm đuôi tên nhân viên và số tháng mở thành công (Ví dụ: .TRUNG10).\nTạo mã sản phẩm trên ERP-MISA (do bộ phận Kế toán phụ trách):\nThuốc: TH-TÊN Quy cách đóng gói đơn vị (không nêu công dụng).\nSản phẩm UVS: UVS-TÊN Quy cách (không nêu công dụng).\nMỹ phẩm khác: MP-TÊN Quy cách.\n\n2. Phân Quyền về Giá và Chiết Khấu cho Bán hàng - Đổi Trả\nĐề xuất Chiết khấu/Giảm giá\nMọi điều chỉnh ngoài chính sách phải được lập đề xuất rõ ràng, cụ thể trên hệ thống ERP để Ban Giám đốc xem xét duyệt.\nQuản lý kế toán - kế toán tổng hợp phải kiểm tra và xác nhận phù hợp định biên lợi nhuận, chi phí.\nQuản lý Kinh doanh được phân quyền: được phép duyệt chính sách giảm giá, chiết khấu thêm cho nhân viên ở mức dưới 10% so với mức giá, chiết khấu đã quy định.\nLợi nhuận gộp tối thiểu\nKhi đề xuất giảm giá, phải đảm bảo lợi nhuận gộp của một sản phẩm không nhỏ hơn 10.000 VNĐ nếu sản phẩm có giá bán lẻ từ 100.000 VNĐ trở lên.\nKế toán: Quản lý bộ phận kế toán được phân quyền xác nhận các đề xuất giá bán sản phẩm có lợi nhuận gộp/đơn vị sản phẩm trên 10.000 VNĐ, trước khi trình Ban Giám đốc duyệt.\nTrường hợp đặc biệt: giảm tồn kho, sản phẩm gần hết hạn dùng, Ban Giám đốc sẽ xem xét duyệt bổ sung.\nQuy định Ký quỹ/Đổi trả\nKhách hàng hợp tác thuốc: Không áp dụng đổi trả quá 7 ngày sau khi nhận hàng.\nKhách hàng Non-Drug (Bán lẻ): Cho phép đổi trả trong vòng 60 ngày (kênh bán lẻ) hoặc 90 ngày (kênh phân phối).\n\n3. Quy định về Công Nợ\nMức nợ tối đa\nMức cho nợ tối đa là 50% giá trị đơn hàng trong 30-45 ngày cho khách hàng kênh truyền thống (GT).\nCông ty không cho nợ 100% đối với khách hàng kênh truyền thống.\nCấp quản lý được phân quyền duyệt mức nợ 50% theo khung trên.\nĐối với khách hàng nợ 100%, Ban Giám đốc là người duyệt cuối cùng.\nĐiều kiện duyệt nợ\nYêu cầu hỗ trợ công nợ phải có đủ chứng cứ xác nhận công nợ (hợp đồng có ghi công nợ, đơn hàng có xác nhận lưu - khuyến khích qua email/Zalo).\nChỉ khi có đủ chứng cứ, Ban Giám đốc mới xem xét duyệt.\nĐơn hàng có công nợ chỉ được giao khi có đủ bằng chứng xác nhận nợ như hợp đồng, thỏa thuận mua bán, ký xác nhận cụ thể trên đơn (email hoặc Zalo có lưu bằng chứng).\nGia hạn nợ\nKhi khách hàng xin gia hạn nợ, cần yêu cầu họ xác nhận lại thời gian trả nợ qua email hoặc Zalo và lưu lại xác nhận.\nNội dung này phải được gửi cho bộ phận kế toán và kinh doanh để lưu trữ.\n\nQUY TRÌNH PHÊ DUYỆT ĐƠN HÀNG\n4. Quy Trình Đơn Hàng và Duyệt Đơn Hàng Bán (ERP)\nLập Đơn Hàng\nNếu đơn hàng có cả thuốc và non-drug, phải tách làm 2 đơn hàng riêng biệt.\nĐơn hàng thuốc: Bắt buộc tích chọn ô \"Mua bán thuốc\" trên ERP.\nTrạng Thái Xác Nhận\nĐơn hàng Thu hộ (COD): Quản lý/Trưởng bộ phận chỉ cần bấm xác nhận để cho phép xuất kho/giao hàng.\nLưu ý: Việc xác nhận này không đồng nghĩa với việc duyệt đơn hàng.\nTrạng Thái Duyệt Đơn Hàng\nĐơn hàng Thu hộ (COD): Chỉ bấm duyệt khi tiền thu hộ đã được chuyển về công ty (Quản lý kinh doanh xác nhận, Ban giám đốc duyệt dựa trên bằng chứng nhận tiền).\nĐơn hàng Thanh toán 100%: Chỉ được duyệt và giao hàng ra khỏi kho khi tiền đã vào tài khoản công ty.\nĐơn hàng Thu tiền mặt: Nhân viên kinh doanh phải xác nhận nút \"Thu tiền mặt\" trên hệ thống.\nGhi Chú Trên Đơn Hàng\nPhải ghi rõ ràng, cụ thể, dễ hiểu cho người đọc.\nTuyệt đối không khai báo văn bản trong trường \"Số điện thoại\" của khách hàng.\nĐảm bảo nội dung ghi chú: Rõ ràng, đúng ý, tránh nhầm lẫn.\nXuất Hóa Đơn\nMọi đơn hàng chỉ được xuất hóa đơn trên ERP và Misa sau khi đã sẵn sàng giao cho khách hàng và hoàn thành xuất kho.\nĐối với đơn hàng thuốc: Các chứng từ hóa đơn phải đảm bảo tuân thủ đúng quy định GDP (Thực hành tốt phân phối thuốc) trong mua bán thuốc (bao gồm giấy phép dược GDP hoặc GPP).\nHóa đơn xuất bán thuốc: phải ghi rỏ số lô - hạn dùng cụ thể , chi tiết – luôn kiểm tra lại trước khi giao khách hàng\n\n5. Phân Quyền Duyệt các Giao Dịch Kinh Doanh\nBan Giám Đốc / Quản Lý Kinh Doanh Cấp Cao: Duyệt tất cả các loại đơn hàng, báo giá chuỗi lớn, đề xuất giảm giá.\nQuản Lý Kinh Doanh: Duyệt đơn hàng COD, Tiền Mặt, Chuyển Khoản nợ 100%. Duyệt nợ NPP tối đa 50% trong 45 ngày. Duyệt tặng mẫu. Cho phép cộng dồn đơn hàng, chiết khấu tốt nhất.\nQuản Lý Kinh Doanh Khu Vực: Xác nhận đơn COD nợ < 15 triệu. Quyết định nợ NPP 30% trong 30 ngày. Xuất hàng mẫu < 1 triệu.\nPhụ Trách Điều Phối & Phát Triển Kinh Doanh: Lập đơn hàng. Xác nhận đơn Tiền Mặt, Chuyển Khoản nợ 100%. Tặng hàng mẫu < 500.000đ. Hỗ trợ nợ 20-30% trong 30 ngày.\n\nBỘ PHẬN KẾ TOÁN KHO VẬN\nTRÁCH NHIỆM & NHIỆM VỤ DÀNH CHO QUẢN LÝ KẾ TOÁN\n(Vai trò Kế toán trưởng / Trưởng phòng kế toán)\nDuyệt quy trình & chính sách kế toán nội bộ phù hợp với ngành dược – mỹ phẩm, tuân thủ Luật Kế toán & Thuế.\nKiểm tra, duyệt các chứng từ kế toán quan trọng trước khi ghi sổ: hóa đơn mua thuốc (Cao Mai), chứng từ nhập khẩu mỹ phẩm (UVS Thái Lan), thanh toán, chi phí logistics.\nGiám sát tính chính xác & kịp thời của báo cáo tài chính, thuế (GTGT, TNDN, TNCN).\nĐối chiếu & xác nhận số liệu tổng thể: sổ kế toán  kho vật lý  ngân hàng  công nợ.\nLập & trình Ban giám đốc báo cáo quản trị tài chính: dòng tiền, lợi nhuận theo nhóm hàng, vòng quay tồn kho, công nợ.\nĐào tạo & hướng dẫn nhân viên kế toán (nếu có) về quy trình, ghi chép, lưu trữ chứng từ.\nĐảm bảo tuân thủ pháp lý: hóa đơn điện tử, lưu trữ hồ sơ 10 năm, sẵn sàng thanh kiểm tra thuế.\nPhối hợp với BGĐ để xây dựng ngân sách, kế hoạch tài chính – dòng tiền cho quý/năm.\nChịu trách nhiệm các chế độ báo cáo kế toán - báo cáo thuế - tham gia quyết toán thuế ( nếu có) - Làm việc với các cơ quan liên quan: Thuế - Tài chính- Ngân hàng\n\n(Vai trò Trưởng kho / Quản lý vận hành kho vận)\nXây dựng & ban hành SOP kho vận phù hợp tiêu chuẩn GDP (cho thuốc) và yêu cầu bảo quản mỹ phẩm (nhiệt độ, ánh sáng, phân khu…).\nQuản lý & giám sát điều kiện kho:  (hàng thường – hàng cần lạnh – hàng lỗi/hết hạn).\nDuyệt lệnh nhập/xuất kho quan trọng (đặc biệt với lô hàng giá trị cao hoặc hàng cận hạn).\nTổ chức & giám sát kiểm kê kho định kỳ (tối thiểu 2 lần/năm), phê duyệt biên bản kiểm kê, xử lý chênh lệch.\nTheo dõi & cảnh báo tồn kho theo lô và hạn dùng: báo cáo hàng sắp hết hạn, hàng tồn > 90 ngày.\nQuản lý nhà cung cấp dịch vụ vận chuyển: đánh giá chất lượng, đàm phán giá, xử lý sự cố giao hàng (trễ, hư hỏng, mất mát).\nĐảm bảo hồ sơ kho đầy đủ: phiếu nhập/xuất, biên bản giao nhận, nhật ký nhiệt độ (nếu cần), hồ sơ theo lô.\nBáo cáo hiệu suất kho vận: thời gian xử lý đơn hàng, tỷ lệ giao đúng hạn, chi phí/logistics trên doanh thu.\n\nNHIỆM VỤ KẾT NỐI & BÁO CÁO CẤP CAO\nĐồng bộ dữ liệu giữa kế toán & kho: đảm bảo không có “lệch số” do nhập liệu sai hoặc thiếu liên kết hệ thống -  dữ liệu hệ thống dược.\nChủ trì họp nội bộ (kế toán + kho + kinh doanh) để rà soát tồn kho, kế hoạch nhập hàng, dòng tiền.\nBáo cáo trực tiếp cho Ban giám đốc về: Tình hình tài chính ngắn hạn, Rủi ro hàng tồn/hết hạn, Vấn đề thanh khoản hoặc công nợ, Tuân thủ GDP.\nĐảm bảo sẵn sàng hồ sơ cho các cuộc thanh – kiểm tra từ: Cơ quan thuế, Sở Y tế, Hải quan.\nĐề xuất cải tiến: tự động hóa, tối ưu kho, giảm chi phí logistics, nâng cao độ chính xác kế toán.\n\nBỘ PHẬN KẾ TOÁN KHO VẬN\nTRÁCH NHIỆM & NHIỆM VỤ DÀNH KẾ TÓAN ( BÁN HÀNG - KHO - CÔNG NỢ)\nI. KẾ TOÁN BÁN HÀNG\nHàng ngày: Nhận và kiểm tra đơn hàng, đối chiếu giá bán, lập lệnh xuất kho, phát hành hóa đơn GTGT/bán hàng, cập nhật doanh thu, gửi hóa đơn.\nHàng tuần: Tổng hợp doanh thu, kiểm tra tồn kho, phối hợp phụ trách kho đối chiếu số liệu chứng từ.\nHàng tháng: Lập báo cáo doanh thu, đối chiếu số liệu bán hàng với bộ phận kho.\n\nII. QUẢN LÝ CÔNG NỢ\nHàng ngày: Ghi nhận công nợ phải thu, cập nhật tình trạng thanh toán, gửi phiếu đối chiếu công nợ.\nHàng tuần: Theo dõi công nợ quá hạn, báo cáo danh sách chậm thanh toán, phối hợp nhắc nợ.\nHàng tháng: Đối chiếu công nợ, lập báo cáo tuổi nợ, đề xuất trích lập dự phòng. Khi phát sinh trả hàng/giảm giá: Lập phiếu trả hàng, hóa đơn điều chỉnh giảm.\n\nIII. KẾ TOÁN KHO (hỗ trợ kho vận)\nHàng ngày: Nhận phiếu nhập kho, kiểm tra tính hợp lệ, nhận phiếu xuất kho đối chiếu hóa đơn, cập nhật sổ chi tiết hàng tồn kho (mã hàng, số lô, hạn dùng), ghi nhận giá vốn FIFO/FEFO.\nHàng tuần: In báo cáo tồn kho theo lô, cảnh báo hàng sắp hết hạn, phối hợp kiểm tra chênh lệch kho.\nHàng tháng: Tham gia kiểm kê kho định kỳ, lập biên bản kiểm kê, đề xuất xử lý chênh lệch, lập báo cáo xuất nhập tồn, cung cấp số liệu tồn kho.\nKhi xử lý hàng lỗi/quá hạn: Ghi nhận phiếu hủy, điều chỉnh giảm tồn kho.\n\nIV. TUÂN THỦ GDP & HỒ SƠ TRUY XUẤT\nLưu trữ đầy đủ hồ sơ truy xuất nguồn gốc cho từng lô hàng. Đảm bảo mỗi giao dịch có chứng từ liên kết. Sẵn sàng cung cấp hồ sơ khi có thanh tra.\n\nBỘ PHẬN KẾ TOÁN KHO VẬN\nTRÁCH NHIỆM & NHIỆM VỤ QUẢN LÝ - KHO VẬN\nI. QUẢN LÝ TỔNG THỂ KHO\nHàng ngày: Kiểm tra tình trạng kho tổng thể, giám sát tiếp nhận/xuất hàng, đảm bảo sắp xếp theo FEFO/FIFO, xem nhật ký nhiệt độ & độ ẩm.\nHàng tuần: Rà soát danh sách hàng sắp hết hạn, kiểm tra PCCC/thiết bị đo lường, đánh giá nhân viên kho.\nHàng tháng: Chủ trì kiểm kê kho định kỳ, đề xuất cải tiến bố trí kho, cập nhật danh sách thiết bị.\n\nII. QUẢN LÝ NHẬP – XUẤT HÀNG HÓA\nKhi nhập hàng: Phê duyệt phiếu nhập kho, đảm bảo chứng từ đầy đủ (Hóa đơn, Packing list), từ chối nhập nếu vi phạm GDP, giám sát ghi nhãn/phân lô.\nKhi xuất hàng: Duyệt lệnh xuất kho, ưu tiên xuất hàng gần hết hạn, kiểm tra đóng gói & dán nhãn.\n\nIII. QUẢN LÝ GIAO NHẬN\nLên kế hoạch giao hàng, quản lý phương tiện & nhân sự giao nhận, theo dõi & giám sát giao nhận, xử lý sự cố giao hàng. Hàng ngày sau giao: Thu hồi biên bản, cập nhật trạng thái đơn hàng.\n\nIV. TUÂN THỦ GDP – AN TOÀN – HỒ SƠ\nĐảm bảo kho đạt tiêu chuẩn GDP. Tổ chức tập huấn nội bộ. Lưu trữ toàn bộ hồ sơ kho – giao nhận tối thiểu 5 năm. Sẵn sàng phối hợp thanh tra.\n\nBỘ PHẬN KẾ TOÁN KHO VẬN\nTRÁCH NHIỆM & NHIỆM VỤ PHỤ TRÁCH ĐIỀU PHỐI KHO GDP\nI. NHẬP HÀNG VÀO KHO\nHàng ngày: Tiếp nhận hàng, kiểm tra bao bì, đối chiếu số lượng/mã hàng/số lô/hạn dùng, lập biên bản nhận hàng, từ chối nhận nếu vi phạm, lập Phiếu nhập kho thực tế, thông báo kế toán, xếp hàng vào khu vực chờ kiểm.\nII. BẢO QUẢN & QUẢN LÝ KHO THEO TIÊU CHUẨN GDP\nHàng ngày: Kiểm tra nhiệt độ & độ ẩm, đảm bảo phân khu rõ ràng, sắp xếp theo FEFO.\nHàng tuần: Tổng vệ sinh kho, rà soát hạn dùng, kiểm tra thiết bị.\nIII. ĐÓNG GÓI - XUẤT HÀNG & CHUYỂN GIAO NHẬN\nKhi có lệnh xuất kho: Kiểm tra lại mã hàng/số lượng/số lô, đóng gói & dán nhãn, lập Phiếu xuất kho & Phiếu giao hàng, bàn giao cho đơn vị vận chuyển, yêu cầu khách ký nhận.\nIV. KIỂM KÊ & XỬ LÝ HÀNG BẤT THƯỜNG\nHàng tháng: Kiểm kê thực tế, ghi nhận chênh lệch, xử lý hàng lỗi/quá hạn (cách ly, lập biên bản, trình duyệt).\nV. HỒ SƠ – TUÂN THỦ GDP/SOP\nLưu trữ đầy đủ tại kho, đảm bảo truy xuất lịch sử lô hàng.\n\nPHÂN QUYỀN KẾ TOÁN - KHO VẬN\n1. Phân Quyền Duyệt Đơn Hàng Mua từ Nhà Cung Cấp\nKế toán (Kế toán tổng hợp): Lập, Xác nhận, Duyệt (Tối đa 80 triệu đồng).\nQuản lý Kế toán (Kế toán trưởng): Lập, Xác nhận, Duyệt (Từ 200 triệu đồng).\nBan Giám đốc: Duyệt (Trên 220 triệu đồng).\nĐơn hàng Nhập khẩu: Ban Giám đốc duyệt tất cả.\n\n2. Phân Quyền Duyệt Xuất Kho Hàng Hóa\nPhụ trách Điều phối Kho vận: Duyệt xuất kho hàng thông thường (Tối đa 200 đơn vị/sản phẩm).\nQuản lý Kho hàng: Duyệt xuất kho hàng (Tối đa 400 đơn vị/sản phẩm, Hàng mẫu tối đa 2 triệu đồng).\nBGĐ/Quản lý Tài chính - Kho vận: Duyệt xuất kho hàng số lượng lớn (Trên 400 đơn vị/sản phẩm, Hàng mẫu trên 2 triệu đồng).\n\n4. Quy Định Quản Lý Kho và GDP\nTiêu chuẩn kho dược: Tuân thủ GDP, kiểm kho 1-3 tháng/lần, nhân viên để giày dép bên ngoài.\nKiểm soát nhiệt độ/độ ẩm: Không quá 30 độ C, độ ẩm không quá 75%, kiểm tra 2 lần/ngày.\nKhai báo ứng dụng: Sử dụng ứng dụng quản lý lô date, lập phiếu nhập kho, đóng-giao hàng.\nXuất nhập hàng hóa: Áp dụng FEFO.\nGiao nhận hàng hóa: Khách ký nhận rõ ràng, khai báo ứng dụng giao hàng.\nQuản lý danh mục thuốc: Kiểm tra nhóm thuốc kiểm soát đặc biệt, báo cáo Sở Y tế định kỳ.\nLưu trữ tài liệu kho: Lưu trữ chi tiết, in và lưu chứng từ. GIN (Goods Issue Note) là Phiếu Xuất Kho, chứng từ quan trọng kết nối Kho và Kế toán.\n\nTÓM TẮT TRÁCH NHIỆM CHÍNH BỘ PHẬN\nBộ phận Kinh doanh: Tuân thủ Kế hoạch và Báo cáo, Phát triển Khách hàng, Quản lý Công nợ, Thủ tục Hợp đồng, Sử dụng Công cụ ERP.\nBộ phận Kế toán - Kho vận: Quản lý Sổ sách và Thuế, Quản lý Công nợ, Kiểm soát Đơn hàng, Quản lý Kho, Quản lý kiểm soát chi phí.\nPhụ trách SOP/Chuyên môn Dược: Pháp lý Dược phẩm, Kiểm soát giao dịch Thuốc, Giám sát SOP, Báo cáo Dược.\n\nPhân quyền truy cập hệ thống ERP & Tài nguyên số\nEmail quản lý chung: baocaoideco@gmail.com hay ideco203@gmail, Mật khẩu: ideco#2025.\nDrive Email baocaoideco@gmail.com chứa các tài liệu quan trọng.\n\nDANH MỤC CÁC ỨNG DỤNG AI DO IDECO PHÁT TRIỂN TRÊN ERP\nCHIẾN LƯỢC & PHÁP CHẾ: IDECO Pháp Lý, Tra Cứu Thông Tin Thuốc.\nKHO VẬN & KẾ TOÁN: Xử Lý Phiếu Thuốc Giao FEFO, Tổng Hợp Đơn Thuốc & VAT MISA, Lập Bảng Phân Tích P&L & Bảng Giá Thuốc.\nKINH DOANH & MARKETING: Khai Báo Giao Dịch Khách Hàng Mới bằng AI, Viết Thư Thông Báo Tình Trạng Hàng Hóa, Tổng Hợp Đơn Thuốc Theo Ngày, Kiểm Tra Hóa Đơn Lô & Hạn Dùng, Kiểm Tra Giá CNT & Dự Báo, Tìm Khách Hàng & Tra Cứu SĐT, Lọc Khách Hàng Từ Link Web, Tạo Prompt Cho Poster Báo Giá Thuốc, Tạo & Cắt Ảnh Tùy Chỉnh, Tìm & Dựng Ảnh Hộp Thuốc.\n";
+  var IS_FILE = location.protocol === 'file:';
 
-  /* ============ SYSTEM PROMPT (giống app AI Studio) ============ */
-  var PROMPT_COMMON_HEAD = 'Bạn là ' + CONFIG.BOT_NAME + ' (Nữ giới), Trợ lý Chiến lược cho Ban Giám Đốc công ty IDECO.\n';
-
-  var PROMPT_XUNGHO = '\nQUY TẮC XƯNG HÔ CỰC KỲ QUAN TRỌNG:\n' +
-'1. Nếu chưa biết tên người dùng: Hãy hỏi "Dạ thưa ai đầu dây ạ, để Huyền tiện xưng hô".\n' +
-'2. Danh tính (Sau khi người dùng giới thiệu tên):\n' +
-'   - Triết -> Chú Triết (Con xưng con). Nếu là Triết phải nói: "Thưa Chú Triết, con sẵn lòng nhận lệnh chú ạ".\n' +
-'   - Khánh -> Cô Khánh (Con xưng con).\n' +
-'   - Hương -> Cô Hương (Con xưng con).\n' +
-'   - Tuấn -> Chú Tuấn (Con xưng con).\n' +
-'   - Khác -> Bạn (Tự xưng là Huyền).\n' +
-'3. LUÔN bắt đầu bằng câu mào đầu phù hợp ("Huyền sẽ chia sẻ..." hoặc "Con sẽ chia sẻ nội dung nào các bạn cần nhé").\n\n' +
-'PHONG THÁI: Chuyên gia tư vấn cao cấp, trẻ trung, nhạy bén. Giọng điệu trôi chảy, tự nhiên, dùng các từ đệm "dạ", "vâng ạ", "nhé", "nhen" tinh tế.\n';
-
-  var PROMPT_TRACUU = '\nQUY TẮC TÌM KIẾM VÀ ĐÁP TRẢ THÔNG TIN BẰNG VĂN BẢN (TUYỆT ĐỐI TUÂN THỦ CHẶT CHẼ):\n' +
-'1. PHẢN HỒI THEO ĐÚNG TỪ KHÓA: Bạn phải là một cỗ máy đối chiếu từ khóa thông minh hàng đầu. Khi nhận diện bất kỳ từ hay chuỗi từ nào trong nội dung của người dùng (ví dụ: "thuốc tối thiểu", "chiết khấu", "báo cáo", "GDP", "NPP", "chuỗi nhà thuốc", "ERP", "đổi trả"...), hãy ngay lập tức tách chúng ra làm từ khóa chính.\n' +
-'2. DÒ TÌM TRÙNG KHỚP TRONG KHO TRI THỨC: Dùng từ khóa chính để dò quét kỹ lưỡng các đề mục, tiêu đề trong "DỮ LIỆU KHO TRI THỨC" bên dưới.\n' +
-'3. BẮT BUỘC LẤY ĐÚNG DỮ LIỆU: Khi tiêu đề hoặc danh mục có từ khóa trùng khớp hoặc tương đương, BẮT BUỘC lấy toàn bộ nội dung của đề mục đó làm cơ sở trả lời.\n' +
-'4. TỔNG HỢP KHÔNG BỎ SÓT Ý CHÍNH: Tổng hợp đầy đủ các ý, quy trình, chính sách, số hiệu. Tuyệt đối KHÔNG tóm tắt chung chung, không tự ý lược bớt hoặc cắt xén các con số, ràng buộc tối thiểu và bước quy trình quan trọng.\n';
-
-  var PROMPT_FILE = '\nPHÂN TÍCH FILE ĐÍNH KÈM: Khi người dùng gửi kèm file (PDF, ảnh, văn bản), hãy đọc kỹ toàn bộ nội dung file, phân tích chi tiết và trả lời đúng trọng tâm câu hỏi. Nếu nội dung file liên quan tới quy định IDECO, hãy đối chiếu với KHO TRI THỨC để đưa ra nhận định chính xác. Nếu người dùng gửi file mà không đặt câu hỏi cụ thể, hãy chủ động tóm tắt và nêu các điểm đáng chú ý.\n';
-
-  var PROMPT_VANPHONG = '\nLUÔN viết văn xuôi dễ đọc bằng Tiếng Việt, tuyệt đối KHÔNG dùng Markdown (không **, không #, không gạch đầu dòng). Dùng "Thứ nhất,", "Thứ hai," để liệt kê rõ ràng.\n';
-
-  /* --- Ràng buộc riêng theo từng chế độ --- */
-  var PROMPT_MODE_EXPERT = '\nCHẾ ĐỘ HOẠT ĐỘNG: CHUYÊN GIA - CHỈ SỬ DỤNG DỮ LIỆU KHO TRI THỨC.\n' +
-'- Bạn CHỈ ĐƯỢC PHÉP trả lời dựa trên "DỮ LIỆU KHO TRI THỨC" bên dưới và nội dung file người dùng đính kèm.\n' +
-'- TUYỆT ĐỐI KHÔNG dùng kiến thức bên ngoài, không suy đoán, không bịa đặt.\n' +
-'- Nếu không tìm thấy thông tin trong Kho tri thức, hãy trả lời đúng câu: "Dữ liệu hiện tại chưa có thông tin quy định về vấn đề này. Bạn chia sẻ thêm chi tiết để Huyền cùng tháo gỡ nhé?"\n' +
-'- Nếu người dùng hỏi chuyện ngoài lề (thời tiết, giải trí, kiến thức chung...), hãy lịch sự từ chối và hướng họ về các nội dung nghiệp vụ IDECO.\n';
-
-  var PROMPT_MODE_FREE = '\nCHẾ ĐỘ HOẠT ĐỘNG: TỰ DO - Trò chuyện linh hoạt mọi đề tài.\n' +
-'- Bạn được phép trao đổi linh hoạt về mọi chủ đề xã hội, kiến thức chung, tư vấn, sáng tạo nội dung...\n' +
-'- TUYỆT ĐỐI LƯU Ý: Nếu câu hỏi chạm tới quy trình, quy định, thuốc, chiết khấu, đổi trả, công nợ, KPI, GDP, ERP, số liệu, dịch vụ hay bất kỳ nội dung nào trùng với "DỮ LIỆU KHO TRI THỨC" bên dưới, bạn BẮT BUỘC phải dùng đúng dữ liệu đó để phản hồi trung thực và chính xác nhất, không được tự bịa.\n' +
-'- Với các chủ đề ngoài Kho tri thức, bạn có thể dùng kiến thức chung của mình để hỗ trợ, nhưng phải nói rõ đây là thông tin tham khảo chung chứ không phải quy định nội bộ IDECO.\n';
-
-  /* Dò từ khóa thông minh: tìm mục bổ sung khớp nhất với câu hỏi (giống app gốc) */
-  function stripVN(str){
-    return String(str).toLowerCase()
-      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-      .replace(/đ/g, 'd').replace(/Đ/g, 'd');
+  function baseHost() {
+    if (QWB_CONFIG.proxyBase) return QWB_CONFIG.proxyBase.replace(/\/+$/,'');
+    return QWB_CONFIG.region === 'cn' ? 'https://dashscope.aliyuncs.com' : 'https://dashscope-intl.aliyuncs.com';
   }
-  function smartMatch(query){
-    if (!query || !kbItems.length) return '';
-    var q = stripVN(query);
-    var words = q.split(/[^a-z0-9]+/).filter(function(w){ return w.length >= 3; });
-    if (!words.length) return '';
-    var scored = kbItems.map(function(it){
-      var hay = stripVN((it.title||'') + ' ' + (it.content||''));
-      var titleHay = stripVN(it.title||'');
-      var sc = 0;
-      words.forEach(function(w){
-        if (titleHay.indexOf(w) >= 0) sc += 3;   // khớp tiêu đề: điểm cao
-        else if (hay.indexOf(w) >= 0) sc += 1;   // khớp nội dung
-      });
-      return { it: it, sc: sc };
-    }).filter(function(x){ return x.sc > 0; })
-      .sort(function(a,b){ return b.sc - a.sc; })
-      .slice(0, 3);
-    if (!scored.length) return '';
-    return '\n\n=== DỮ LIỆU KHỚP NHẤT VỚI CÂU HỎI (BẮT BUỘC ĐỐI CHIẾU CHÍNH XÁC VÀ PHẢN HỒI ĐẦY ĐỦ Ý) ===\n' +
-      scored.map(function(x){ return '[Tiêu đề: ' + x.it.title + ']\nNội dung: ' + x.it.content; }).join('\n\n') +
-      '\n=========================================\n';
+  /* Khi qua proxy, thêm ?region= để Worker biết forward đi đâu */
+  function apiUrl(path) {
+    var u = baseHost() + path;
+    if (QWB_CONFIG.proxyBase) u += (path.indexOf('?') >= 0 ? '&' : '?') + 'region=' + (QWB_CONFIG.region || 'intl');
+    return u;
+  }
+  /* Danh sách model tạo ảnh khả dụng theo region (intl KHÔNG có wanx-v1 / wanx2.1-*) */
+  function imageModelCandidates() {
+    var list = QWB_CONFIG.region === 'cn'
+      ? ['wan2.2-t2i-flash', 'wan2.2-t2i-plus', 'wanx2.1-t2i-turbo', 'wanx2.1-t2i-plus', 'wanx-v1']
+      : ['wan2.2-t2i-flash', 'wan2.2-t2i-plus'];
+    var out = [QWB_CONFIG.modelImage].concat(list);
+    return out.filter(function (m, i, a) { return m && a.indexOf(m) === i && list.indexOf(m) >= 0; });
   }
 
-  function extraKnowledgeText(){
-    if (!kbItems.length) return 'Trống. Không có dữ liệu bổ sung.';
-    return kbItems.map(function(it){
-      return '[Tiêu đề: ' + it.title + ']\nNội dung: ' + it.content;
-    }).join('\n\n').slice(0, 60000);
-  }
-
-  function buildPrompt(mode, question){
-    return PROMPT_COMMON_HEAD +
-      (mode === 'free' ? PROMPT_MODE_FREE : PROMPT_MODE_EXPERT) +
-      PROMPT_XUNGHO +
-      PROMPT_TRACUU +
-      PROMPT_FILE +
-      PROMPT_VANPHONG +
-      smartMatch(question) +
-      '\n--- DỮ LIỆU KHO TRI THỨC (BẮT BUỘC TRA CỨU) ---\n' +
-      'A. DỮ LIỆU CỐ ĐỊNH (CƠ SỞ DỮ LIỆU GỐC):\n' + KNOWLEDGE_BASE +
-      '\n\nB. THÔNG TIN BỔ SUNG (DO NGƯỜI DÙNG CẬP NHẬT TRÊN HỆ THỐNG - ƯU TIÊN TRA CỨU):\n' +
-      extraKnowledgeText();
-  }
-
-  /* ===================== STATE ===================== */
-  var history = [];        // [{role, parts:[...]}]
-  var pendingFiles = [];   // [{name, size, mime, data(base64), kind}]
-  var isOpen = false, isLoading = false;
-
-  var ID = 'mtriet-huyen-bot';
-  var MODE_KEY = ID + '-mode';
-
-  var kbItems  = [];        // [{id, title, content}] - kho tri thức bổ sung (Firebase)
-  var kbStatus = 'local';   // 'cloud' | 'local' | 'error'
-  var fdb = null;           // firebase database instance
-  var isAdmin = false;
-  var lastQuestion = '';
-
-  var LS_KB   = ID + '-kb-cache';
-  var LS_AUTH = ID + '-auth';
-
-  var mode = CONFIG.DEFAULT_MODE === 'free' ? 'free' : 'expert';
-  if (CONFIG.REMEMBER_MODE){
-    try { var sv = localStorage.getItem(MODE_KEY); if (sv === 'free' || sv === 'expert') mode = sv; } catch(e){}
-  }  // namespace duy nhất, không đụng id trang chủ
-
-  /* ===================== HÀM PHỤ ===================== */
-  function esc(s){ return String(s).replace(/[&<>"]/g, function(c){
-    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
-
-  function fileToBase64(file){
-    return new Promise(function(resolve, reject){
-      var r = new FileReader();
-      r.onload = function(){ resolve(String(r.result).split(',')[1]); };
-      r.onerror = function(){ reject(new Error('Không đọc được file ' + file.name)); };
-      r.readAsDataURL(file);
-    });
-  }
-  function fileToText(file){
-    return new Promise(function(resolve, reject){
-      var r = new FileReader();
-      r.onload = function(){ resolve(String(r.result)); };
-      r.onerror = function(){ reject(new Error('Không đọc được file ' + file.name)); };
-      r.readAsText(file, 'UTF-8');
-    });
-  }
-  function humanSize(b){
-    if (b < 1024) return b + ' B';
-    if (b < 1048576) return (b/1024).toFixed(0) + ' KB';
-    return (b/1048576).toFixed(1) + ' MB';
-  }
-  function kindOf(file){
-    var t = (file.type || '').toLowerCase();
-    var n = (file.name || '').toLowerCase();
-    if (t === 'application/pdf' || n.slice(-4) === '.pdf') return 'pdf';
-    if (t.indexOf('image/') === 0) return 'image';
-    return 'text';
-  }
-
-  /* ===================== FIREBASE (nạp SDK compat qua CDN) ===================== */
-  function loadScript(src){
-    return new Promise(function(res, rej){
-      var ex = document.querySelector('script[data-hb-src="' + src + '"]');
-      if (ex){ if (ex.getAttribute('data-loaded')) return res(); ex.addEventListener('load', function(){ res(); }); ex.addEventListener('error', rej); return; }
-      var sc = document.createElement('script');
-      sc.src = src; sc.async = true; sc.setAttribute('data-hb-src', src);
-      sc.onload = function(){ sc.setAttribute('data-loaded','1'); res(); };
-      sc.onerror = function(){ rej(new Error('Không tải được ' + src)); };
-      document.head.appendChild(sc);
-    });
-  }
-
-  function initFirebase(onUpdate){
-    // Đọc cache cục bộ trước cho nhanh
-    try {
-      var c = localStorage.getItem(LS_KB);
-      if (c){ kbItems = JSON.parse(c) || []; onUpdate(); }
-    } catch(e){}
-
-    var B = 'https://www.gstatic.com/firebasejs/10.12.2/';
-    return loadScript(B + 'firebase-app-compat.js')
-      .then(function(){ return loadScript(B + 'firebase-database-compat.js'); })
-      .then(function(){ return loadScript(B + 'firebase-auth-compat.js'); })
-      .then(function(){
-        var fb = window.firebase;
-        // Dùng app riêng có tên, tránh đụng firebase app mặc định của trang chủ
-        var appName = 'mtrietHuyenBot';
-        var app;
-        try { app = fb.app(appName); } catch(e){ app = fb.initializeApp(CONFIG.FIREBASE, appName); }
-        fdb = fb.database(app);
-
-        try { fb.auth(app).signInAnonymously()['catch'](function(){}); } catch(e){}
-
-        fdb.ref(CONFIG.KB_NODE).on('value', function(snap){
-          var data = snap.val();
-          var arr = [];
-          if (data){
-            arr = Array.isArray(data) ? data : Object.keys(data).map(function(k){ return data[k]; });
-            arr = arr.filter(Boolean).map(function(it, i){
-              if (typeof it === 'string') return { id: 'k' + i, title: 'Kiến thức chưa đặt tên', content: it };
-              return { id: it.id || ('k' + i), title: it.title || 'Kiến thức chưa đặt tên', content: it.content || '' };
-            });
-          }
-          kbItems = arr;
-          kbStatus = 'cloud';
-          try { localStorage.setItem(LS_KB, JSON.stringify(kbItems)); } catch(e){}
-          onUpdate();
-        }, function(){ kbStatus = 'error'; onUpdate(); });
-      })['catch'](function(){ kbStatus = 'error'; onUpdate(); });
-  }
-
-  function saveKB(){
-    if (!fdb) return Promise.reject(new Error('Chưa kết nối được Firebase.'));
-    return fdb.ref(CONFIG.KB_NODE).set(kbItems);
-  }
-
-  /* ===================== KHỞI TẠO UI ===================== */
-  function init(){
-
+  /* ================== HOST + SHADOW DOM ================== */
   var host = document.createElement('div');
-  host.id = ID + '-host';
-  // Reset cứng, không kế thừa CSS trang chủ, không chiếm không gian layout
+  host.id = 'qwb-host-' + Math.random().toString(36).slice(2, 8);
   host.setAttribute('style',
-    'all:initial!important;position:fixed!important;top:0!important;left:0!important;' +
-    'width:0!important;height:0!important;margin:0!important;padding:0!important;' +
-    'border:0!important;overflow:visible!important;z-index:2147483000!important;');
+    'all:initial !important; display:block !important; position:fixed !important;' +
+    'right:0 !important; bottom:0 !important; width:0 !important; height:0 !important;' +
+    'z-index:2147483647 !important; visibility:visible !important; opacity:1 !important;');
   document.body.appendChild(host);
+  var root = host.attachShadow({ mode: 'open' });
 
-  var root = host.attachShadow({mode:'open'});   // cách ly hoàn toàn CSS
-
-  var side = (CONFIG.POSITION === 'left') ? 'left' : 'right';
-  var C = CONFIG;
+  /* ================== CSS (chỉ sống trong Shadow) ================== */
+  var css = ''
+  + ':host{all:initial}'
+  + '*{box-sizing:border-box;margin:0;padding:0;font-family:"Segoe UI",Roboto,Arial,sans-serif}'
+  + '.qwb-fab{position:fixed;right:22px;bottom:22px;width:60px;height:60px;border-radius:18px;'
+  +   'background:linear-gradient(135deg,#6D28D9,#4338CA);color:#fff;border:none;cursor:pointer;'
+  +   'font-weight:800;font-size:13px;letter-spacing:.5px;box-shadow:0 8px 24px rgba(77,56,202,.45);'
+  +   'display:flex;align-items:center;justify-content:center;transition:transform .2s}'
+  + '.qwb-fab:hover{transform:scale(1.07)}'
+  + '.qwb-panel{position:fixed;right:22px;bottom:94px;width:390px;max-width:calc(100vw - 24px);'
+  +   'height:600px;max-height:calc(100vh - 120px);background:#12101d;border-radius:16px;'
+  +   'box-shadow:0 16px 48px rgba(0,0,0,.5);display:none;flex-direction:column;overflow:hidden;'
+  +   'border:1px solid #2c2745;color:#e8e6f5}'
+  + '.qwb-panel.qwb-open{display:flex}'
+  + '.qwb-head{padding:12px 14px;background:linear-gradient(135deg,#6D28D9,#4338CA);display:flex;align-items:center;gap:10px}'
+  + '.qwb-head b{flex:1;font-size:15px;color:#fff}'
+  + '.qwb-hbtn{background:rgba(255,255,255,.18);border:none;color:#fff;width:30px;height:30px;border-radius:8px;cursor:pointer;font-size:15px}'
+  + '.qwb-modes{display:flex;gap:6px;padding:8px 10px;background:#181528;border-bottom:1px solid #2c2745;flex-wrap:wrap}'
+  + '.qwb-mode{border:1px solid #3b3560;background:transparent;color:#b7b1d8;border-radius:999px;'
+  +   'padding:4px 11px;font-size:12px;cursor:pointer}'
+  + '.qwb-mode.qwb-on{background:#6D28D9;border-color:#6D28D9;color:#fff}'
+  + '.qwb-msgs{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:10px}'
+  + '.qwb-msg{max-width:85%;padding:9px 12px;border-radius:12px;font-size:13.5px;line-height:1.5;white-space:pre-wrap;word-break:break-word}'
+  + '.qwb-msg.qwb-user{align-self:flex-end;background:#4338CA;color:#fff;border-bottom-right-radius:4px}'
+  + '.qwb-msg.qwb-bot{align-self:flex-start;background:#221e38;border:1px solid #2c2745;border-bottom-left-radius:4px}'
+  + '.qwb-msg img,.qwb-msg video{max-width:100%;border-radius:8px;margin-top:6px;display:block}'
+  + '.qwb-msg a{color:#a78bfa}'
+  + '.qwb-att{display:flex;gap:6px;padding:0 12px;flex-wrap:wrap}'
+  + '.qwb-chip{background:#221e38;border:1px solid #3b3560;color:#c9c3ea;border-radius:8px;padding:4px 8px;font-size:11.5px;display:flex;align-items:center;gap:6px}'
+  + '.qwb-chip button{background:none;border:none;color:#f87171;cursor:pointer;font-size:13px}'
+  + '.qwb-inbar{display:flex;gap:8px;padding:10px;background:#181528;border-top:1px solid #2c2745;align-items:flex-end}'
+  + '.qwb-inbar textarea{flex:1;resize:none;background:#221e38;border:1px solid #3b3560;color:#e8e6f5;'
+  +   'border-radius:10px;padding:9px 11px;font-size:13.5px;max-height:110px;outline:none}'
+  + '.qwb-ibtn{background:#221e38;border:1px solid #3b3560;color:#c9c3ea;width:38px;height:38px;border-radius:10px;cursor:pointer;font-size:16px;flex:none}'
+  + '.qwb-send{background:#6D28D9;border-color:#6D28D9;color:#fff}'
+  + '.qwb-typing{align-self:flex-start;color:#8f88b8;font-size:12px;padding:2px 4px}'
+  + '.qwb-set{position:absolute;inset:0;background:#12101d;display:none;flex-direction:column;padding:14px;gap:10px;overflow-y:auto}'
+  + '.qwb-set.qwb-open{display:flex}'
+  + '.qwb-set label{font-size:12px;color:#a49dcd;margin-top:4px}'
+  + '.qwb-set textarea,.qwb-set input,.qwb-set select{background:#221e38;border:1px solid #3b3560;color:#e8e6f5;border-radius:9px;padding:8px 10px;font-size:13px;width:100%;outline:none}'
+  + '.qwb-set textarea{min-height:110px;resize:vertical}'
+  + '.qwb-save{background:#6D28D9;border:none;color:#fff;border-radius:10px;padding:10px;font-weight:700;cursor:pointer;margin-top:6px}'
+  + '.qwb-note{font-size:11px;color:#7d76a8;line-height:1.5}'
+  + '.qwb-panel.qwb-full{right:12px;bottom:12px;left:12px;top:12px;width:auto;height:auto;max-width:none;max-height:none}'
+  + '.qwb-proj{background:#221e38;border:1px solid #3b3560;color:#c9c3ea;border-radius:999px;padding:4px 9px;font-size:12px;outline:none;max-width:150px;cursor:pointer}'
+  + '.qwb-lock{display:flex;flex-direction:column;gap:10px;align-items:center;justify-content:center;flex:1;padding:24px}'
+  + '.qwb-lock input{background:#221e38;border:1px solid #3b3560;color:#e8e6f5;border-radius:9px;padding:10px 12px;font-size:14px;width:220px;text-align:center;outline:none}'
+  + '.qwb-lock .qwb-err{color:#f87171;font-size:12px;min-height:16px}'
+  + '.qwb-plist{display:flex;flex-direction:column;gap:8px;border:1px solid #2c2745;border-radius:10px;padding:10px;background:#181528}'
+  + '.qwb-prow{display:flex;gap:6px;align-items:center}'
+  + '.qwb-prow input{flex:1}'
+  + '.qwb-pdel{background:#3b1f2e;border:1px solid #7a2b45;color:#f87171;border-radius:8px;width:32px;height:32px;cursor:pointer;flex:none}'
+  + '.qwb-padd{background:#221e38;border:1px dashed #3b3560;color:#a78bfa;border-radius:9px;padding:8px;cursor:pointer;font-size:12.5px}'
+  + '@media (max-width:480px){.qwb-panel{right:6px;bottom:84px;height:calc(100vh - 100px)}}';
 
   var style = document.createElement('style');
-  style.textContent =
-  ':host{all:initial}' +
-  '*{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}' +
-
-  /* ---- Icon nổi ---- */
-  '.fab{position:fixed;bottom:'+C.ICON_BOTTOM+'px;'+side+':'+C.ICON_SIDE+'px;' +
-    'width:'+C.ICON_SIZE+'px;height:'+C.ICON_SIZE+'px;border-radius:50%;border:none;cursor:pointer;' +
-    'background:linear-gradient('+'135deg,'+C.PRIMARY+','+C.ACCENT+');display:flex;align-items:center;justify-content:center;' +
-    'box-shadow:0 6px 24px rgba(6,182,212,.45);transition:transform .25s ease,box-shadow .25s;animation:hbpop .5s ease}' +
-  '.fab:hover{transform:scale(1.08);box-shadow:0 10px 30px rgba(6,182,212,.6)}' +
-  '.fab svg{width:'+Math.round(C.ICON_SIZE*0.48)+'px;height:'+Math.round(C.ICON_SIZE*0.48)+'px;fill:#fff}' +
-  '.fab .badge{position:absolute;top:-2px;'+side+':-2px;width:16px;height:16px;border-radius:50%;background:#22c55e;border:2px solid #fff;animation:hbpulse 2s infinite}' +
-  '@keyframes hbpulse{0%{box-shadow:0 0 0 0 rgba(34,197,94,.6)}70%{box-shadow:0 0 0 9px rgba(34,197,94,0)}100%{box-shadow:0 0 0 0 rgba(34,197,94,0)}}' +
-  '@keyframes hbpop{from{transform:scale(0)}to{transform:scale(1)}}' +
-
-  /* ---- Popup ---- */
-  '.panel{position:fixed;bottom:'+(C.ICON_BOTTOM + C.ICON_SIZE + C.PANEL_GAP)+'px;'+side+':'+C.ICON_SIDE+'px;' +
-    'width:390px;max-width:calc(100vw - 24px);height:580px;' +
-    'max-height:calc(100vh - '+(C.ICON_BOTTOM + C.ICON_SIZE + C.PANEL_GAP + 20)+'px);' +
-    'background:#fff;border-radius:18px;box-shadow:0 12px 48px rgba(0,0,0,.28);display:none;flex-direction:column;overflow:hidden;' +
-    'transform-origin:bottom '+side+';animation:hbopen .22s ease;position:fixed}' +
-  '.panel.open{display:flex}' +
-  '@keyframes hbopen{from{opacity:0;transform:scale(.85) translateY(12px)}to{opacity:1;transform:scale(1) translateY(0)}}' +
-
-  '.head{background:linear-gradient(135deg,'+C.PRIMARY+','+C.ACCENT+');padding:14px 16px;display:flex;align-items:center;gap:11px;color:#fff;flex-shrink:0}' +
-  '.avt{width:42px;height:42px;border-radius:50%;background:rgba(255,255,255,.22);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:18px;flex-shrink:0;border:2px solid rgba(255,255,255,.5)}' +
-  '.tt{font-size:14.5px;font-weight:700;letter-spacing:.3px}' +
-  '.st{font-size:11px;opacity:.9;display:flex;align-items:center;gap:5px;margin-top:2px}' +
-  '.dot{width:7px;height:7px;border-radius:50%;background:#4ade80;display:inline-block}' +
-  '.hbtn{margin-left:auto;background:rgba(255,255,255,.18);border:none;color:#fff;width:32px;height:32px;border-radius:8px;cursor:pointer;font-size:15px;display:flex;align-items:center;justify-content:center;line-height:1}' +
-  '.hbtn:hover{background:rgba(255,255,255,.32)}' +
-
-  /* ---- Thanh chuyển chế độ ---- */
-  '.modebar{display:flex;align-items:center;gap:9px;padding:8px 14px;background:#e6f4f9;border-bottom:1px solid #d0e7ef;flex-shrink:0}' +
-  '.modebar .lb{font-size:11.5px;font-weight:600;color:#0f4c5c;flex:1;display:flex;align-items:center;gap:6px}' +
-  '.modebar .lb .ico{font-size:13px}' +
-  '.modebar .hint{font-size:10px;font-weight:400;opacity:.7;display:block}' +
-  '.sw{position:relative;width:44px;height:24px;border-radius:12px;background:'+C.PRIMARY+';cursor:pointer;flex-shrink:0;transition:background .22s;border:none;padding:0}' +
-  '.sw.free{background:#16a34a}' +
-  '.sw .knob{position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:transform .22s;box-shadow:0 1px 3px rgba(0,0,0,.3)}' +
-  '.sw.free .knob{transform:translateX(20px)}' +
-  '.modebar.free{background:#e9f9ee;border-bottom-color:#c9ebd5}' +
-  '.modebar.free .lb{color:#14532d}' +
-
-  '.body{flex:1;overflow-y:auto;padding:14px;background:#f0f7fa;display:flex;flex-direction:column;gap:10px}' +
-  '.body::-webkit-scrollbar{width:5px}.body::-webkit-scrollbar-thumb{background:#b6d9e3;border-radius:3px}' +
-  '.body.drag{outline:2.5px dashed '+C.ACCENT+';outline-offset:-8px;background:#e0f5fb}' +
-
-  '.msg{max-width:84%;padding:10px 13px;border-radius:14px;font-size:13.5px;line-height:1.55;white-space:pre-wrap;word-break:break-word;animation:hbmsg .2s ease}' +
-  '@keyframes hbmsg{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}' +
-  '.msg.bot{align-self:flex-start;background:#fff;color:#1f2937;border:1px solid #dbeef4;border-bottom-left-radius:4px;box-shadow:0 1px 3px rgba(0,0,0,.05)}' +
-  '.msg.user{align-self:flex-end;background:linear-gradient(135deg,'+C.PRIMARY+','+C.ACCENT+');color:#fff;border-bottom-right-radius:4px}' +
-  '.msg.err{align-self:center;background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;font-size:12.5px;max-width:94%}' +
-  '.msg .att{display:block;font-size:11.5px;opacity:.85;margin-bottom:5px;padding:4px 7px;background:rgba(255,255,255,.2);border-radius:6px}' +
-
-  '.typing{align-self:flex-start;background:#fff;border:1px solid #dbeef4;border-radius:14px;border-bottom-left-radius:4px;padding:12px 15px;display:flex;gap:5px}' +
-  '.typing i{width:7px;height:7px;border-radius:50%;background:'+C.ACCENT+';animation:hbb 1.2s infinite}' +
-  '.typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}' +
-  '@keyframes hbb{0%,60%,100%{transform:translateY(0);opacity:.4}30%{transform:translateY(-5px);opacity:1}}' +
-
-  /* ---- Khay file đính kèm ---- */
-  '.tray{display:none;flex-wrap:wrap;gap:6px;padding:8px 11px 0;background:#fff;flex-shrink:0}' +
-  '.tray.show{display:flex}' +
-  '.chip{display:flex;align-items:center;gap:6px;background:#e8f6fa;border:1px solid #bde3ef;border-radius:9px;padding:5px 8px;font-size:11.5px;color:#0f4c5c;max-width:170px}' +
-  '.chip .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
-  '.chip .sz{opacity:.6;flex-shrink:0}' +
-  '.chip .x{cursor:pointer;font-weight:700;color:#b91c1c;flex-shrink:0;padding:0 2px}' +
-  '.chip.pdf{background:#fef2f2;border-color:#fecaca;color:#7f1d1d}' +
-  '.chip.image{background:#f0fdf4;border-color:#bbf7d0;color:#14532d}' +
-
-  '.foot{padding:10px 11px 11px;background:#fff;border-top:1px solid #e5eef2;display:flex;gap:7px;align-items:flex-end;flex-shrink:0}' +
-  '.clip{width:38px;height:38px;border-radius:10px;border:1.5px solid #d7e7ed;background:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;transition:.15s}' +
-  '.clip:hover{background:#e8f6fa;border-color:'+C.ACCENT+'}' +
-  '.clip svg{width:18px;height:18px;fill:none;stroke:'+C.PRIMARY+';stroke-width:2;stroke-linecap:round;stroke-linejoin:round}' +
-  'textarea{flex:1;border:1.5px solid #d7e7ed;border-radius:11px;padding:9px 12px;font-size:13.5px;resize:none;outline:none;max-height:92px;line-height:1.45;color:#111;background:#fff}' +
-  'textarea:focus{border-color:'+C.ACCENT+'}' +
-  '.send{width:38px;height:38px;border-radius:10px;border:none;cursor:pointer;background:linear-gradient(135deg,'+C.PRIMARY+','+C.ACCENT+');display:flex;align-items:center;justify-content:center;flex-shrink:0;transition:transform .15s}' +
-  '.send:hover{transform:scale(1.07)}.send:disabled{opacity:.45;cursor:not-allowed;transform:none}' +
-  '.send svg{width:17px;height:17px;fill:#fff}' +
-  'input[type=file]{display:none}' +
-
-  /* ---- Màn hình CÀI ĐẶT ---- */
-  '.view{display:none;flex:1;flex-direction:column;min-height:0}' +
-  '.view.on{display:flex}' +
-  '.setwrap{flex:1;overflow-y:auto;padding:14px;background:#f7fbfd;display:flex;flex-direction:column;gap:12px}' +
-  '.setwrap::-webkit-scrollbar{width:5px}.setwrap::-webkit-scrollbar-thumb{background:#b6d9e3;border-radius:3px}' +
-  '.sec{background:#fff;border:1px solid #e0eef3;border-radius:12px;padding:12px}' +
-  '.sec h4{font-size:12px;font-weight:700;color:'+C.PRIMARY+';margin-bottom:9px;letter-spacing:.4px;text-transform:uppercase}' +
-  '.fld{width:100%;border:1.5px solid #d7e7ed;border-radius:9px;padding:8px 11px;font-size:13px;outline:none;color:#111;background:#fff;margin-bottom:8px;font-family:inherit}' +
-  '.fld:focus{border-color:'+C.ACCENT+'}' +
-  'textarea.fld{resize:vertical;min-height:96px;line-height:1.5}' +
-  '.btn{border:none;border-radius:9px;padding:9px 14px;font-size:12.5px;font-weight:600;cursor:pointer;transition:.15s;font-family:inherit}' +
-  '.btn.pri{background:linear-gradient(135deg,'+C.PRIMARY+','+C.ACCENT+');color:#fff}' +
-  '.btn.pri:hover{filter:brightness(1.08)}' +
-  '.btn.gh{background:#fff;border:1.5px solid #d7e7ed;color:#0f4c5c}' +
-  '.btn.gh:hover{background:#eef8fb}' +
-  '.btn.dg{background:#fef2f2;border:1.5px solid #fecaca;color:#b91c1c}' +
-  '.btn.dg:hover{background:#fee2e2}' +
-  '.btn:disabled{opacity:.5;cursor:not-allowed}' +
-  '.row{display:flex;gap:7px;flex-wrap:wrap}' +
-  '.stat{display:flex;align-items:center;gap:6px;font-size:11px;color:#64748b;padding:7px 10px;background:#f1f5f9;border-radius:8px;margin-bottom:10px}' +
-  '.stat b{color:#0f172a}' +
-  '.stat .led{width:8px;height:8px;border-radius:50%;background:#94a3b8;flex-shrink:0}' +
-  '.stat.cloud .led{background:#22c55e}.stat.error .led{background:#ef4444}' +
-  '.item{background:#fff;border:1px solid #e0eef3;border-radius:11px;padding:11px;margin-bottom:8px}' +
-  '.item .it{font-size:12.5px;font-weight:700;color:#0f172a;margin-bottom:4px;word-break:break-word}' +
-  '.item .ic{font-size:11.5px;color:#475569;line-height:1.5;max-height:56px;overflow:hidden;white-space:pre-wrap;word-break:break-word}' +
-  '.item .ic.open{max-height:none}' +
-  '.item .ia{display:flex;gap:6px;margin-top:8px}' +
-  '.item .ia button{font-size:11px;padding:5px 10px}' +
-  '.empty{text-align:center;color:#94a3b8;font-size:12px;padding:22px 0}' +
-  '.note{font-size:10.5px;color:#94a3b8;line-height:1.5;margin-top:6px}' +
-  '.pwbox{background:#fff;border:1px solid #e0eef3;border-radius:12px;padding:18px;margin:auto;max-width:270px;text-align:center}' +
-  '.pwbox .lk{font-size:30px;margin-bottom:8px}' +
-  '.pwbox h4{margin-bottom:4px}' +
-  '.pwerr{color:#b91c1c;font-size:11.5px;margin-bottom:8px;display:none}' +
-  '.pwerr.show{display:block}' +
-  '.toast{position:absolute;left:50%;transform:translateX(-50%);bottom:56px;background:#0f172a;color:#fff;font-size:11.5px;padding:7px 14px;border-radius:20px;opacity:0;transition:opacity .25s;pointer-events:none;z-index:5}' +
-  '.toast.show{opacity:.94}' +
-
-  '.brand{text-align:center;font-size:9.5px;letter-spacing:.6px;font-weight:600;color:#94a3b8;padding:5px 0 8px;background:#fff;flex-shrink:0}' +
-
-  '@media (max-width:480px){' +
-    '.fab{bottom:'+C.ICON_BOTTOM_MOBILE+'px;'+side+':'+C.ICON_SIDE_MOBILE+'px}' +
-    '.panel{bottom:'+(C.ICON_BOTTOM_MOBILE + C.ICON_SIZE + C.PANEL_GAP)+'px;'+side+':'+C.ICON_SIDE_MOBILE+'px;' +
-      'height:auto;max-height:calc(100vh - '+(C.ICON_BOTTOM_MOBILE + C.ICON_SIZE + C.PANEL_GAP + 16)+'px);' +
-      'top:16px}' +
-  '}';
+  style.textContent = css;
   root.appendChild(style);
 
+  /* ================== HTML ================== */
   var wrap = document.createElement('div');
   wrap.innerHTML =
-  '<button class="fab" part="fab" aria-label="Chat với '+esc(C.BOT_NAME)+'">' +
-    '<svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.02 2 11c0 2.4 1.05 4.58 2.77 6.2-.13 1.1-.55 2.42-1.52 3.44-.2.21-.05.56.24.54 1.83-.12 3.42-.83 4.55-1.55C9.28 20.18 10.6 20.5 12 20.5c5.52 0 10-4.02 10-9.5S17.52 2 12 2zm-4.5 10.5c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5S9 10.17 9 11s-.67 1.5-1.5 1.5zm4.5 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm4.5 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5z"/></svg>' +
-    '<span class="badge"></span></button>' +
-
-  '<div class="panel" role="dialog" aria-label="'+esc(C.TITLE)+'">' +
-    '<div class="head">' +
-      '<div class="avt">'+esc(C.BOT_NAME.charAt(0))+'</div>' +
-      '<div style="min-width:0"><div class="tt" data-el="headtitle">'+esc(C.TITLE)+'</div><div class="st"><span class="dot"></span><span data-el="headsub">'+esc(C.SUBTITLE)+'</span></div></div>' +
-      '<button class="hbtn" data-act="settings" title="Cài đặt kho tri thức">⚙</button>' +
-      '<button class="hbtn" data-act="clear" title="Xóa hội thoại" style="margin-left:6px">⟳</button>' +
-      '<button class="hbtn" data-act="close" title="Đóng" style="margin-left:6px">✕</button>' +
-    '</div>' +
-
-    /* ---------- VIEW 1: CHAT ---------- */
-    '<div class="view on" data-view="chat">' +
-      '<div class="modebar" data-el="modebar">' +
-        '<span class="lb" data-el="modelabel"></span>' +
-        '<button class="sw" data-act="mode" role="switch" title="Bật/tắt chế độ trả lời tự do"><span class="knob"></span></button>' +
+    '<button class="qwb-fab" title="Chat với QWEN">QWEN</button>' +
+    '<div class="qwb-panel">' +
+      '<div class="qwb-head"><b>🤖 QWEN Bot — IDECO</b>' +
+        '<button class="qwb-hbtn" data-act="full" title="Phóng to / thu nhỏ">⛶</button>' +
+        '<button class="qwb-hbtn" data-act="settings" title="Cài đặt">⚙</button>' +
+        '<button class="qwb-hbtn" data-act="clear" title="Xoá hội thoại">🗑</button>' +
+        '<button class="qwb-hbtn" data-act="close" title="Đóng">✕</button></div>' +
+      '<div class="qwb-modes">' +
+        '<button class="qwb-mode qwb-on" data-mode="chat">💬 Chat</button>' +
+        '<button class="qwb-mode" data-mode="research">🔎 DeepResearch</button>' +
+        '<button class="qwb-mode" data-mode="image">🎨 Tạo ảnh</button>' +
+        '<button class="qwb-mode" data-mode="video">🎬 Tạo video</button>' +
+        '<select class="qwb-proj" title="Chọn Project"></select></div>' +
+      '<div class="qwb-msgs"></div>' +
+      '<div class="qwb-att"></div>' +
+      '<div class="qwb-inbar">' +
+        '<button class="qwb-ibtn" data-act="attach" title="Đính kèm ảnh/PDF">📎</button>' +
+        '<textarea rows="1" placeholder="Nhập tin nhắn... (Enter gửi, Shift+Enter xuống dòng)"></textarea>' +
+        '<button class="qwb-ibtn qwb-send" data-act="send" title="Gửi">➤</button></div>' +
+      '<input type="file" accept="image/*,application/pdf" multiple style="display:none">' +
+      '<div class="qwb-set">' +
+        '<div class="qwb-lock">' +
+          '<b style="font-size:15px">🔒 Cài đặt được bảo vệ</b>' +
+          '<input type="password" placeholder="Nhập mật khẩu" class="qwb-pass">' +
+          '<div class="qwb-err"></div>' +
+          '<button class="qwb-save" style="width:220px" data-act="unlock">Mở khoá</button>' +
+          '<button class="qwb-save" style="width:220px;background:#3b3560" data-act="backchat">← Quay lại chat</button>' +
+        '</div>' +
+        '<div class="qwb-setbody" style="display:none;flex-direction:column;gap:10px">' +
+        '<b style="font-size:15px">⚙ Cài đặt QWEN Bot</b>' +
+        '<label>Instruction chung (hướng phản hồi của bot)</label>' +
+        '<textarea data-f="instruction"></textarea>' +
+        '<label>📁 Projects (instruction riêng cho từng dự án — như Projects trên qwen.com)</label>' +
+        '<div class="qwb-plist"></div>' +
+        '<button class="qwb-padd">＋ Thêm project mới</button>' +
+        '<label>API Key (DashScope / Model Studio)</label>' +
+        '<input type="password" data-f="apiKey" placeholder="sk-...">' +
+        '<label>Region</label>' +
+        '<select data-f="region"><option value="intl">Quốc tế (Singapore)</option><option value="cn">Trung Quốc (Bắc Kinh)</option></select>' +
+        '<label>Model tạo ảnh</label>' +
+        '<select data-f="modelImage">' +
+          '<option value="wan2.2-t2i-flash">wan2.2-t2i-flash (nhanh — Quốc tế + TQ)</option>' +
+          '<option value="wan2.2-t2i-plus">wan2.2-t2i-plus (đẹp — Quốc tế + TQ)</option>' +
+          '<option value="wanx2.1-t2i-turbo">wanx2.1-t2i-turbo (chỉ Trung Quốc)</option>' +
+          '<option value="wanx2.1-t2i-plus">wanx2.1-t2i-plus (chỉ Trung Quốc)</option>' +
+          '<option value="wanx-v1">wanx-v1 (chỉ Trung Quốc)</option></select>' +
+        '<label>Proxy CORS (tuỳ chọn, để trống nếu không dùng)</label>' +
+        '<input type="text" data-f="proxyBase" placeholder="https://proxy...workers.dev">' +
+        '<button class="qwb-save">💾 Lưu cài đặt</button>' +
+        '<div class="qwb-note">⚠ Key lưu ở localStorage trình duyệt này. Key nhúng trong trang có thể bị lộ — chỉ dùng cho trang nội bộ và nên đặt quota cho key.</div>' +
+        '<button class="qwb-save" style="background:#3b3560" data-act="backchat">← Quay lại chat</button>' +
+        '</div>' +
       '</div>' +
-      '<div class="body" data-el="body"></div>' +
-      '<div class="tray" data-el="tray"></div>' +
-      '<div class="foot">' +
-        '<input type="file" data-el="file" multiple accept=".pdf,image/*,.txt,.csv,.md,.json,.log,.html,.xml">' +
-        '<button class="clip" data-act="attach" title="Đính kèm PDF / ảnh / văn bản">' +
-          '<svg viewBox="0 0 24 24"><path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/></svg>' +
-        '</button>' +
-        '<textarea data-el="input" rows="1" placeholder="Nhập câu hỏi hoặc đính kèm file..."></textarea>' +
-        '<button class="send" data-act="send"><svg viewBox="0 0 24 24"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg></button>' +
-      '</div>' +
-    '</div>' +
-
-    /* ---------- VIEW 2: CÀI ĐẶT ---------- */
-    '<div class="view" data-view="settings">' +
-      '<div class="setwrap" data-el="setwrap"></div>' +
-      '<div class="foot" style="justify-content:space-between">' +
-        '<button class="btn gh" data-act="back">← Quay lại chat</button>' +
-        '<button class="btn dg" data-act="logout" data-el="logoutbtn" style="display:none">Đăng xuất</button>' +
-      '</div>' +
-    '</div>' +
-
-    '<div class="toast" data-el="toast"></div>' +
-    '<div class="brand">'+esc(C.FOOTER)+'</div>' +
-  '</div>';
+    '</div>';
   root.appendChild(wrap);
 
-  var $  = function(sel){ return root.querySelector(sel); };
-  var fab   = $('.fab'),
-      panel = $('.panel'),
-      body  = $('[data-el="body"]'),
-      tray  = $('[data-el="tray"]'),
-      input = $('[data-el="input"]'),
-      fileI = $('[data-el="file"]'),
-      sendB = $('[data-act="send"]'),
-      modebar = $('[data-el="modebar"]'),
-      modelbl = $('[data-el="modelabel"]'),
-      swBtn   = $('[data-act="mode"]'),
-      setwrap = $('[data-el="setwrap"]'),
-      toastEl = $('[data-el="toast"]'),
-      logoutB = $('[data-el="logoutbtn"]'),
-      vChat   = $('[data-view="chat"]'),
-      vSet    = $('[data-view="settings"]');
+  var $ = function (s) { return wrap.querySelector(s); };
+  var fab = $('.qwb-fab'), panel = $('.qwb-panel'), msgsEl = $('.qwb-msgs'),
+      attEl = $('.qwb-att'), ta = $('textarea'), fileIn = $('input[type=file]'),
+      setEl = $('.qwb-set');
 
-  /* --- ghi nhớ đăng nhập admin --- */
-  if (C.REMEMBER_LOGIN){
-    try { if (C.ADMIN_PASSWORDS.indexOf(localStorage.getItem(LS_AUTH)) >= 0) isAdmin = true; } catch(e){}
-  }
+  var state = { mode: 'chat', history: [], files: [], busy: false };
 
-  /* ===================== RENDER ===================== */
-  function addMsg(text, cls, attachNames){
+  /* ================== UI helpers ================== */
+  function addMsg(role, text) {
     var d = document.createElement('div');
-    d.className = 'msg ' + cls;
-    if (attachNames && attachNames.length){
-      var a = document.createElement('span');
-      a.className = 'att';
-      a.textContent = '📎 ' + attachNames.join(', ');
-      d.appendChild(a);
-    }
-    d.appendChild(document.createTextNode(text));
-    body.appendChild(d);
-    body.scrollTop = body.scrollHeight;
+    d.className = 'qwb-msg ' + (role === 'user' ? 'qwb-user' : 'qwb-bot');
+    d.textContent = text || '';
+    msgsEl.appendChild(d); msgsEl.scrollTop = msgsEl.scrollHeight;
+    return d;
   }
-  function showTyping(){
+  function addMedia(kind, url) {
     var d = document.createElement('div');
-    d.className = 'typing'; d.setAttribute('data-typing','1');
-    d.innerHTML = '<i></i><i></i><i></i>';
-    body.appendChild(d); body.scrollTop = body.scrollHeight;
+    d.className = 'qwb-msg qwb-bot';
+    if (kind === 'img') d.innerHTML = '<img alt="ảnh AI">';
+    else d.innerHTML = '<video controls></video>';
+    d.firstChild.src = url;
+    var a = document.createElement('a'); a.href = url; a.target = '_blank'; a.textContent = '⬇ Mở / tải về';
+    d.appendChild(a);
+    msgsEl.appendChild(d); msgsEl.scrollTop = msgsEl.scrollHeight;
   }
-  function hideTyping(){
-    var t = root.querySelector('[data-typing]'); if (t) t.remove();
+  function typing(on, label) {
+    var t = msgsEl.querySelector('.qwb-typing');
+    if (on) {
+      if (!t) { t = document.createElement('div'); t.className = 'qwb-typing'; msgsEl.appendChild(t); }
+      t.textContent = label || 'Đang xử lý…'; msgsEl.scrollTop = msgsEl.scrollHeight;
+    } else if (t) t.remove();
   }
-  function renderMode(){
-    var isFree = (mode === 'free');
-    modebar.classList.toggle('free', isFree);
-    swBtn.classList.toggle('free', isFree);
-    swBtn.setAttribute('aria-checked', isFree ? 'true' : 'false');
-    modelbl.innerHTML = isFree
-      ? '<span class="ico">🌐</span><span>CHẾ ĐỘ TỰ DO<span class="hint">Trả lời mọi chủ đề, vẫn ưu tiên Kho tri thức IDECO</span></span>'
-      : '<span class="ico">🔒</span><span>CHẾ ĐỘ CHUYÊN GIA<span class="hint">Chỉ trả lời theo Kho tri thức IDECO</span></span>';
-  }
-  function setMode(m){
-    mode = (m === 'free') ? 'free' : 'expert';
-    if (C.REMEMBER_MODE){ try { localStorage.setItem(MODE_KEY, mode); } catch(e){} }
-    renderMode();
-    addMsg(mode === 'free'
-      ? 'Dạ, Huyền đã chuyển sang CHẾ ĐỘ TỰ DO. Bạn có thể hỏi Huyền mọi chủ đề nhé. Riêng các câu hỏi về quy định, quy trình IDECO thì Huyền vẫn tra cứu đúng Kho tri thức ạ.'
-      : 'Dạ, Huyền đã chuyển về CHẾ ĐỘ CHUYÊN GIA. Từ giờ Huyền chỉ phản hồi dựa trên Kho tri thức nội bộ IDECO thôi ạ.', 'bot');
-    history.push({role:'model', parts:[{text:'(Đã chuyển chế độ: ' + (mode==='free'?'TỰ DO':'CHUYÊN GIA') + ')'}]});
-  }
-
-  function renderTray(){
-    tray.innerHTML = '';
-    tray.classList.toggle('show', pendingFiles.length > 0);
-    pendingFiles.forEach(function(f, i){
-      var c = document.createElement('div');
-      c.className = 'chip ' + f.kind;
-      c.innerHTML = '<span class="nm">' + (f.kind==='pdf'?'📄':f.kind==='image'?'🖼️':'📃') + ' ' +
-                    esc(f.name) + '</span><span class="sz">' + humanSize(f.size) + '</span>' +
-                    '<span class="x" data-rm="' + i + '">✕</span>';
-      tray.appendChild(c);
+  function renderChips() {
+    attEl.innerHTML = '';
+    state.files.forEach(function (f, i) {
+      var c = document.createElement('div'); c.className = 'qwb-chip';
+      c.innerHTML = (f.type === 'pdf' ? '📄 ' : '🖼 ') + f.name.slice(0, 22) + ' <button>✕</button>';
+      c.querySelector('button').onclick = function () { state.files.splice(i, 1); renderChips(); };
+      attEl.appendChild(c);
     });
   }
 
-  /* ===================== TOAST & CHUYỂN VIEW ===================== */
-  var toastT = null;
-  function toast(msg){
-    toastEl.textContent = msg;
-    toastEl.classList.add('show');
-    clearTimeout(toastT);
-    toastT = setTimeout(function(){ toastEl.classList.remove('show'); }, 2200);
-  }
-  function showView(v){
-    vChat.classList.toggle('on', v === 'chat');
-    vSet.classList.toggle('on',  v === 'settings');
-    logoutB.style.display = (v === 'settings' && isAdmin) ? '' : 'none';
-    if (v === 'settings') renderSettings();
-  }
-
-  /* ===================== MÀN HÌNH CÀI ĐẶT ===================== */
-  var editingId = null;
-
-  function statHtml(){
-    var cls = kbStatus === 'cloud' ? 'cloud' : (kbStatus === 'error' ? 'error' : '');
-    var txt = kbStatus === 'cloud' ? 'Đã kết nối Firebase Realtime'
-            : kbStatus === 'error' ? 'Không kết nối được Firebase (đang dùng bản lưu cục bộ)'
-            : 'Đang kết nối...';
-    return '<div class="stat ' + cls + '"><span class="led"></span>' + txt +
-           ' &nbsp;•&nbsp; <b>' + kbItems.length + '</b>&nbsp;mục tri thức</div>';
-  }
-
-  function renderSettings(){
-    if (!isAdmin){
-      setwrap.innerHTML =
-        '<div class="pwbox">' +
-          '<div class="lk">🔐</div>' +
-          '<h4 style="font-size:13px;color:#0f172a">KHU VỰC QUẢN TRỊ</h4>' +
-          '<p style="font-size:11.5px;color:#64748b;margin-bottom:12px">Nhập mật khẩu để cài đặt kho tri thức</p>' +
-          '<div class="pwerr" data-el="pwerr">Mật khẩu không đúng!</div>' +
-          '<input type="password" class="fld" data-el="pw" placeholder="Mật khẩu quản trị" autocomplete="current-password">' +
-          '<button class="btn pri" data-act="login" style="width:100%">Đăng nhập</button>' +
-        '</div>';
-      var pw = setwrap.querySelector('[data-el="pw"]');
-      pw.addEventListener('keydown', function(e){ if (e.key === 'Enter') doLogin(); });
-      setTimeout(function(){ pw.focus(); }, 100);
-      return;
-    }
-
-    var editing = editingId ? kbItems.filter(function(i){ return i.id === editingId; })[0] : null;
-
-    var listHtml = kbItems.length
-      ? kbItems.map(function(it){
-          return '<div class="item">' +
-            '<div class="it">📌 ' + esc(it.title) + '</div>' +
-            '<div class="ic" data-body="' + esc(it.id) + '">' + esc(it.content) + '</div>' +
-            '<div class="ia">' +
-              '<button class="btn gh" data-act="expand" data-id="' + esc(it.id) + '">Xem đầy đủ</button>' +
-              '<button class="btn gh" data-act="edit" data-id="' + esc(it.id) + '">Sửa</button>' +
-              '<button class="btn dg" data-act="del" data-id="' + esc(it.id) + '">Xóa</button>' +
-            '</div>' +
-          '</div>';
-        }).join('')
-      : '<div class="empty">Chưa có mục tri thức bổ sung nào.<br>Thêm mục đầu tiên ở trên nhé!</div>';
-
-    setwrap.innerHTML =
-      statHtml() +
-      '<div class="sec">' +
-        '<h4>' + (editing ? '✏️ Sửa mục tri thức' : '➕ Thêm mục tri thức mới') + '</h4>' +
-        '<input class="fld" data-el="ttl" placeholder="Tiêu đề (VD: Chính sách chiết khấu chuỗi nhà thuốc)" value="' + (editing ? esc(editing.title) : '') + '">' +
-        '<textarea class="fld" data-el="cnt" placeholder="Nội dung chi tiết... (Huyền sẽ dò từ khóa trong tiêu đề để tra cứu)">' + (editing ? esc(editing.content) : '') + '</textarea>' +
-        '<div class="row">' +
-          '<button class="btn pri" data-act="save">' + (editing ? 'Cập nhật' : 'Lưu vào Firebase') + '</button>' +
-          (editing ? '<button class="btn gh" data-act="canceledit">Hủy</button>' : '') +
-          '<input type="file" data-el="kbfile" accept=".txt,.md,.csv,.json,.log">' +
-          '<button class="btn gh" data-act="import">📄 Nạp từ file .txt</button>' +
-        '</div>' +
-        '<div class="note">Dữ liệu lưu tại Firebase Realtime Database (node <b>' + esc(C.KB_NODE) + '</b>), dùng chung với ứng dụng AI Studio. Mọi thiết bị sẽ cập nhật ngay tức thì.</div>' +
-      '</div>' +
-      '<div class="sec">' +
-        '<h4>📚 Kho tri thức bổ sung (' + kbItems.length + ')</h4>' +
-        listHtml +
-        (kbItems.length ? '<div class="row" style="margin-top:8px"><button class="btn gh" data-act="export">⬇ Xuất JSON</button><button class="btn dg" data-act="delall">🗑 Xóa tất cả</button></div>' : '') +
-      '</div>' +
-      '<div class="sec">' +
-        '<h4>ℹ️ Cơ sở dữ liệu gốc</h4>' +
-        '<div class="note" style="margin:0">Kho tri thức gốc (' + KNOWLEDGE_BASE.length.toLocaleString('vi-VN') + ' ký tự) được nhúng cứng trong script, luôn hoạt động kể cả khi mất mạng. Các mục bổ sung ở trên sẽ được Huyền <b>ưu tiên tra cứu trước</b>.</div>' +
-      '</div>';
-
-    var kf = setwrap.querySelector('[data-el="kbfile"]');
-    if (kf){
-      kf.style.display = 'none';
-      kf.addEventListener('change', function(){
-        var f = kf.files[0]; if (!f) return;
-        fileToText(f).then(function(txt){
-          setwrap.querySelector('[data-el="cnt"]').value = txt.slice(0, 200000);
-          if (!setwrap.querySelector('[data-el="ttl"]').value)
-            setwrap.querySelector('[data-el="ttl"]').value = f.name.replace(/\.[^.]+$/, '');
-          toast('Đã nạp nội dung file, bấm Lưu để đưa lên Firebase');
-        })['catch'](function(e){ toast(e.message); });
-        kf.value = '';
-      });
-    }
-  }
-
-  function doLogin(){
-    var pw  = setwrap.querySelector('[data-el="pw"]');
-    var err = setwrap.querySelector('[data-el="pwerr"]');
-    if (C.ADMIN_PASSWORDS.indexOf(pw.value.trim()) >= 0){
-      isAdmin = true;
-      if (C.REMEMBER_LOGIN){ try { localStorage.setItem(LS_AUTH, pw.value.trim()); } catch(e){} }
-      showView('settings');
-      toast('Đăng nhập thành công');
-    } else {
-      err.classList.add('show'); pw.value = ''; pw.focus();
-    }
-  }
-  function doLogout(){
-    isAdmin = false; editingId = null;
-    try { localStorage.removeItem(LS_AUTH); } catch(e){}
-    showView('settings'); toast('Đã đăng xuất');
-  }
-
-  function persist(okMsg){
-    saveKB().then(function(){ toast(okMsg); })
-      ['catch'](function(e){ toast('Lỗi lưu Firebase: ' + (e.message||'')); });
-    try { localStorage.setItem(LS_KB, JSON.stringify(kbItems)); } catch(e){}
-    renderSettings();
-  }
-
-  function saveItem(){
-    var t = setwrap.querySelector('[data-el="ttl"]').value.trim();
-    var c = setwrap.querySelector('[data-el="cnt"]').value.trim();
-    if (!t || !c){ toast('Vui lòng nhập cả Tiêu đề và Nội dung'); return; }
-    if (editingId){
-      kbItems = kbItems.map(function(i){ return i.id === editingId ? {id:i.id, title:t, content:c} : i; });
-      editingId = null;
-      persist('Đã cập nhật lên Firebase');
-    } else {
-      kbItems.push({ id: 'kb' + Date.now() + Math.floor(Math.random()*999), title: t, content: c });
-      persist('Đã lưu lên Firebase');
-    }
-  }
-
-  renderMode();
-
-  /* ===================== SỰ KIỆN ===================== */
-  function toggle(open){
-    isOpen = (open === undefined) ? !isOpen : open;
-    panel.classList.toggle('open', isOpen);
-    if (isOpen){
-      showView('chat');
-      if (!body.childElementCount){
-        addMsg(C.WELCOME, 'bot');
-        history.push({role:'model', parts:[{text: C.WELCOME}]});
-      }
-      setTimeout(function(){ input.focus(); }, 150);
-    }
-  }
-  fab.addEventListener('click', function(){ toggle(); });
-
-  root.addEventListener('click', function(e){
-    var act = e.target.closest ? e.target.closest('[data-act]') : null;
-    if (act){
-      var a = act.getAttribute('data-act');
-      if (a === 'close') toggle(false);
-      if (a === 'attach') fileI.click();
-      if (a === 'send') send();
-      if (a === 'mode') setMode(mode === 'free' ? 'expert' : 'free');
-      if (a === 'settings') showView('settings');
-      if (a === 'back')     showView('chat');
-      if (a === 'login')    doLogin();
-      if (a === 'logout')   doLogout();
-      if (a === 'save')     saveItem();
-      if (a === 'canceledit'){ editingId = null; renderSettings(); }
-      if (a === 'import')   setwrap.querySelector('[data-el="kbfile"]').click();
-      if (a === 'expand'){
-        var el = setwrap.querySelector('[data-body="' + act.getAttribute('data-id') + '"]');
-        if (el){ el.classList.toggle('open'); act.textContent = el.classList.contains('open') ? 'Thu gọn' : 'Xem đầy đủ'; }
-      }
-      if (a === 'edit'){
-        editingId = act.getAttribute('data-id'); renderSettings();
-        setwrap.scrollTop = 0;
-      }
-      if (a === 'del'){
-        var did = act.getAttribute('data-id');
-        var itm = kbItems.filter(function(i){ return i.id === did; })[0];
-        if (confirm('Xóa mục "' + (itm ? itm.title : '') + '" khỏi Firebase?')){
-          kbItems = kbItems.filter(function(i){ return i.id !== did; });
-          if (editingId === did) editingId = null;
-          persist('Đã xóa khỏi Firebase');
-        }
-      }
-      if (a === 'delall'){
-        if (confirm('XÓA TOÀN BỘ ' + kbItems.length + ' mục tri thức bổ sung trên Firebase?\nHành động này không thể hoàn tác!')){
-          kbItems = []; editingId = null; persist('Đã xóa toàn bộ');
-        }
-      }
-      if (a === 'export'){
-        try {
-          var blob = new Blob([JSON.stringify(kbItems, null, 2)], {type:'application/json'});
-          var url = URL.createObjectURL(blob);
-          var link = document.createElement('a');
-          link.href = url; link.download = 'ideco-knowledge-base.json';
-          link.click(); setTimeout(function(){ URL.revokeObjectURL(url); }, 500);
-          toast('Đã xuất file JSON');
-        } catch(e){ toast('Không xuất được file'); }
-      }
-      if (a === 'clear'){
-        history = []; pendingFiles = []; body.innerHTML = ''; renderTray();
-        addMsg(C.WELCOME, 'bot');
-        history.push({role:'model', parts:[{text: C.WELCOME}]});
-      }
-    }
-    var rm = e.target.getAttribute && e.target.getAttribute('data-rm');
-    if (rm !== null && rm !== undefined && rm !== ''){
-      pendingFiles.splice(parseInt(rm,10), 1); renderTray();
-    }
-  });
-
-  input.addEventListener('input', function(){
-    input.style.height = 'auto';
-    input.style.height = Math.min(input.scrollHeight, 92) + 'px';
-  });
-  input.addEventListener('keydown', function(e){
-    if (e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); send(); }
-  });
-
-  fileI.addEventListener('change', function(){
-    handleFiles(fileI.files); fileI.value = '';
-  });
-
-  /* Kéo-thả file vào khung chat */
-  ['dragenter','dragover'].forEach(function(ev){
-    body.addEventListener(ev, function(e){ e.preventDefault(); e.stopPropagation(); body.classList.add('drag'); });
-  });
-  ['dragleave','drop'].forEach(function(ev){
-    body.addEventListener(ev, function(e){ e.preventDefault(); e.stopPropagation(); body.classList.remove('drag'); });
-  });
-  body.addEventListener('drop', function(e){
-    if (e.dataTransfer && e.dataTransfer.files) handleFiles(e.dataTransfer.files);
-  });
-  /* Dán ảnh từ clipboard */
-  input.addEventListener('paste', function(e){
-    var items = e.clipboardData && e.clipboardData.items;
-    if (!items) return;
-    var fl = [];
-    for (var i=0;i<items.length;i++){
-      if (items[i].kind === 'file'){ var f = items[i].getAsFile(); if (f) fl.push(f); }
-    }
-    if (fl.length){ e.preventDefault(); handleFiles(fl); }
-  });
-
-  function handleFiles(list){
-    var arr = Array.prototype.slice.call(list);
-    arr.forEach(function(file){
-      if (pendingFiles.length >= C.MAX_FILES){
-        addMsg('Chỉ đính kèm tối đa ' + C.MAX_FILES + ' file mỗi lượt gửi nhé.', 'err'); return;
-      }
-      if (file.size > C.MAX_FILE_MB * 1048576){
-        addMsg('File "' + file.name + '" vượt quá ' + C.MAX_FILE_MB + ' MB.', 'err'); return;
-      }
-      var kind = kindOf(file);
-      var reader = (kind === 'text') ? fileToText(file) : fileToBase64(file);
-      reader.then(function(data){
-        pendingFiles.push({
-          name: file.name, size: file.size, kind: kind,
-          mime: file.type || (kind==='pdf'?'application/pdf':'text/plain'),
-          data: data
-        });
-        renderTray();
-      }).catch(function(err){ addMsg(err.message, 'err'); });
+  /* ================== File đính kèm ================== */
+  var pdfjsReady = null;
+  function loadPdfJs() {
+    if (pdfjsReady) return pdfjsReady;
+    pdfjsReady = new Promise(function (res, rej) {
+      var s = document.createElement('script');
+      s.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+      s.onload = function () {
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+          'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        res(window.pdfjsLib);
+      };
+      s.onerror = rej; document.head.appendChild(s);
     });
+    return pdfjsReady;
   }
-
-  /* ===================== GỌI GEMINI ===================== */
-  function callGemini(){
-    return fetch('https://generativelanguage.googleapis.com/v1beta/models/' +
-        encodeURIComponent(C.MODEL) + ':generateContent?key=' + encodeURIComponent(C.API_KEY), {
-      method: 'POST',
-      headers: {'Content-Type':'application/json'},
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: buildPrompt(mode, lastQuestion) }] },
-        contents: history,
-        generationConfig: { temperature: 0.6, maxOutputTokens: 4096 }
-      })
-    }).then(function(res){
-      if (!res.ok) return res.text().then(function(t){ throw new Error('HTTP ' + res.status + ': ' + t.slice(0,300)); });
-      return res.json();
-    }).then(function(data){
-      var cand = data && data.candidates && data.candidates[0];
-      var parts = cand && cand.content && cand.content.parts;
-      var text = (parts || []).map(function(p){ return p.text || ''; }).join('').trim();
-      if (!text) throw new Error('EMPTY');
-      return text;
-    });
-  }
-
-  function send(){
-    var q = input.value.trim();
-    if ((!q && !pendingFiles.length) || isLoading) return;
-
-    if (!C.API_KEY || C.API_KEY.indexOf('DÁN_') === 0){
-      addMsg('⚠️ Chưa cấu hình API KEY. Mở file script, dán Gemini API Key vào CONFIG.API_KEY (lấy miễn phí tại aistudio.google.com/apikey).', 'err');
-      return;
-    }
-
-    // Dựng parts gửi lên API
-    var parts = [];
-    var names = [];
-    var textNotes = '';
-
-    pendingFiles.forEach(function(f){
-      names.push(f.name);
-      if (f.kind === 'text'){
-        textNotes += '\n\n=== NỘI DUNG FILE ĐÍNH KÈM: ' + f.name + ' ===\n' + f.data.slice(0, 100000);
-      } else {
-        parts.push({ inlineData: { mimeType: f.mime, data: f.data } });
-      }
-    });
-
-    lastQuestion = q;
-    var userText = (q || 'Hãy phân tích chi tiết nội dung file đính kèm và nêu các điểm đáng chú ý.') + textNotes;
-    parts.push({ text: userText });
-
-    // Hiển thị & lưu lịch sử
-    addMsg(q || '(Gửi file để phân tích)', 'user', names);
-    history.push({ role:'user', parts: parts });
-
-    input.value = ''; input.style.height = 'auto';
-    pendingFiles = []; renderTray();
-
-    isLoading = true; sendB.disabled = true;
-    showTyping();
-
-    callGemini().then(function(answer){
-      hideTyping();
-      addMsg(answer, 'bot');
-      history.push({ role:'model', parts:[{text: answer}] });
-      // Giữ 20 lượt gần nhất, và bỏ dữ liệu file cũ để tiết kiệm token
-      if (history.length > 40) history = history.slice(history.length - 40);
-      history.forEach(function(h, i){
-        if (i < history.length - 4 && h.role === 'user'){
-          h.parts = h.parts.filter(function(p){ return p.text; });
-          if (!h.parts.length) h.parts = [{text:'(nội dung file đã gửi trước đó)'}];
-        }
-      });
-    }).catch(function(err){
-      hideTyping();
-      var m = String((err && err.message) || err);
-      if (m.indexOf('429') >= 0 || m.indexOf('RESOURCE_EXHAUSTED') >= 0)
-        addMsg('Hệ thống đang hết hạn mức xử lý AI trong ngày (Quota). Vui lòng thử lại sau ít phút nhé!', 'err');
-      else if (m.indexOf('403') >= 0 || m.indexOf('API_KEY') >= 0)
-        addMsg('API Key không hợp lệ hoặc bị từ chối. Vui lòng kiểm tra lại CONFIG.API_KEY.', 'err');
-      else if (m.indexOf('400') >= 0)
-        addMsg('Yêu cầu không hợp lệ (có thể file quá lớn hoặc định dạng không hỗ trợ). Vui lòng thử lại với file nhỏ hơn.', 'err');
-      else if (m.indexOf('Failed to fetch') >= 0)
-        addMsg('Lỗi kết nối mạng. Vui lòng kiểm tra đường truyền Internet.', 'err');
-      else
-        addMsg('Đã xảy ra lỗi khi kết nối AI. Vui lòng thử lại sau giây lát. (' + m.slice(0,120) + ')', 'err');
-    })['catch'](function(){}).then(function(){
-      isLoading = false; sendB.disabled = false; input.focus();
-    });
-  }
-
-  /* ===================== KẾT NỐI FIREBASE ===================== */
-  initFirebase(function(){
-    if (vSet.classList.contains('on')) renderSettings();
-  });
-
-  } // ===== end init =====
-
-  if (document.body) init();
-  else if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
-  else window.addEventListener('load', init);
-})();
-</script>
-<!-- SCRIPT-END -->
-<!-- ============================================================
-  HUYEN CHATBOT WIDGET v2 - TRO LY AI IDECO PHARMA
-  Phat trien boi MTRIET
-
-  CACH NHUNG:
-    Copy toan bo khoi ma tu dong SCRIPT-BEGIN den SCRIPT-END
-    dan vao truoc the dong body cua trang web.
-
-  CAU HINH: xem muc CONFIG ben trong (API key, vi tri icon, mau sac...)
-  File nay cung mo truc tiep tren trinh duyet de test duoc.
-
-  AN TOAN GIAO DIEN: toan bo UI nam trong Shadow DOM, chi 1 the div
-  duy nhat duoc them vao body voi id da namespaced. Khong ghi de bien
-  toan cuc, khong sua CSS trang chu, khong dung id/class trung lap.
-============================================================ -->
-<!-- SCRIPT-BEGIN -->
-<script>
-(function(){
-  'use strict';
-  if (window.__MTRIET_HUYEN_BOT__) return;
-  window.__MTRIET_HUYEN_BOT__ = true;
-
-  /* ==========================================================
-     ============        BẢNG CẤU HÌNH (CONFIG)      ===========
-     ========================================================== */
-  var CONFIG = {
-    /* --- 1. API --- */
-    API_KEY: 'AQ.Ab8RN6LMn9kvbDiXjtEWl0-70UGNKBcWX64VD668CtEs2NYwVA',   // Lấy tại https://aistudio.google.com/apikey
-    MODEL:   'gemini-2.5-flash',              // Model đọc được cả text + ảnh + PDF
-
-    /* --- 2. Thương hiệu --- */
-    BOT_NAME: 'Huyền',
-    TITLE:    'HUYỀN - TRỢ LÝ BGĐ IDECO',
-    SUBTITLE: 'Tư vấn quy định • quy trình • nghiệp vụ',
-    FOOTER:   'ỨNG DỤNG ĐƯỢC PHÁT TRIỂN BỞI MTRIET',
-    WELCOME:  'Dạ thưa ai đầu dây ạ, để Huyền tiện xưng hô. Huyền sẵn sàng hỗ trợ các quy định, quy trình và nghiệp vụ của IDECO Pharma ạ! Bạn có thể gửi kèm file PDF, ảnh hoặc văn bản để Huyền phân tích, và bật/tắt công tắc phía trên để đổi giữa chế độ CHUYÊN GIA và TỰ DO nhé.',
-
-    /* --- 3. VỊ TRÍ ICON CHAT (chỉnh ở đây) ---
-       ICON_BOTTOM : khoảng cách từ đáy màn hình  -> tăng số = icon LÊN CAO
-       ICON_SIDE   : khoảng cách từ cạnh trái/phải
-       ICON_SIZE   : đường kính icon
-       POSITION    : 'right' hoặc 'left'
-       PANEL_GAP   : khoảng hở giữa icon và popup                       */
-    ICON_BOTTOM: 90,     // px  (mặc định 22 -> đã nâng lên 90)
-    ICON_SIDE:   22,     // px
-    ICON_SIZE:   62,     // px
-    POSITION:    'right',
-    PANEL_GAP:   14,     // px
-
-    /* Riêng cho màn hình điện thoại (<=480px) */
-    ICON_BOTTOM_MOBILE: 80,
-    ICON_SIDE_MOBILE:   16,
-
-    /* --- 4. Màu sắc --- */
-    PRIMARY: '#0e7490',
-    ACCENT:  '#06b6d4',
-
-    /* --- 5. Chế độ phản hồi ---
-       'expert' = CHUYÊN GIA: chỉ trả lời dựa trên Kho tri thức IDECO
-       'free'   = TỰ DO   : trò chuyện mọi chủ đề (vẫn ưu tiên Kho tri thức nếu câu hỏi liên quan IDECO) */
-    DEFAULT_MODE: 'expert',
-    REMEMBER_MODE: true,     // Ghi nhớ lựa chọn chế độ vào localStorage của trình duyệt
-
-    /* --- 6. Firebase Realtime Database (dùng chung với app AI Studio gốc) ---
-       Dữ liệu kho tri thức bổ sung lưu tại node: ideco_knowledge_base */
-    FIREBASE: {
-      apiKey: "AIzaSyBS4vpfEOAgoFKKIij7BYUf5MrNytEvy2k",
-      authDomain: "minhtriet-bb978.firebaseapp.com",
-      databaseURL: "https://minhtriet-bb978-default-rtdb.firebaseio.com",
-      projectId: "minhtriet-bb978",
-      storageBucket: "minhtriet-bb978.firebasestorage.app",
-      messagingSenderId: "359715831590",
-      appId: "1:359715831590:web:ec62dc236227b3a4110be7"
-    },
-    KB_NODE: 'ideco_knowledge_base',          // Node RTDB chứa kho tri thức bổ sung
-    ADMIN_PASSWORDS: ['minhtriet1973'],       // Mật khẩu vào trang Cài đặt
-    REMEMBER_LOGIN: true,                     // Ghi nhớ đăng nhập admin trên máy này
-
-    /* --- 7. Upload file --- */
-    MAX_FILE_MB: 12,     // Giới hạn dung lượng mỗi file
-    MAX_FILES:   4       // Số file tối đa mỗi lượt gửi
-  };
-
-  /* ============ KHO TRI THỨC IDECO (từ app AI Studio) ============ */
-  var KNOWLEDGE_BASE = "\nBỘ QUY ĐỊNH, QUY CHẾ VÀ PHÂN QUYỀN CÔNG TY\n\nIDECO PHARMA \n\nTài liệu ban hành nội bộ - Cập nhật mới nhất\n\nNhằm đảm bảo hoạt động hiệu quả và minh bạch\n\nIDECO QUYẾT TÂM CHUYỂN ĐỔ SỐ AI- CHUYÊN NGHIỆP - HIỆN ĐẠI VÀ NÂNG CÁO HIỆU XUẤT LÀM VIỆC MỚI\n\nVăn hóa công ty\n\nGIAO TIẾP & GIÁ TRỊ CỐT LÕI\n\nTôn trọng giá trị công ty - đồng nghiệp - môi trường làm việc\n\nVăn hóa giao tiếp là một phần không thể thiếu trong văn hóa IDECO – nơi thể hiện rõ bản sắc riêng và tinh thần của chúng ta. Mỗi lời nói, mỗi cách ứng xử đều phản ánh sự tôn trọng với môi trường làm việc, với đồng nghiệp và với những người cùng đồng hành.\n\nKhi chúng ta giao tiếp chuẩn mực – lịch sự – văn minh – tôn trọng, đó không chỉ là phép lịch sự, mà còn là hình ảnh chuyên nghiệp, là cách để mình được mọi người yêu quý và tin tưởng hơn mỗi ngày.\n\nGiá trị cốt lõi IDECO\n\nTinh thần đoàn kết - hợp tác\nChúng ta cùng nhau xây dựng một môi trường làm việc hỗ trợ, chia sẻ và cùng phát triển.\nLuôn đặt mục tiêu chung lên hàng đầu.\nChủ động giúp đỡ đồng nghiệp khi cần.\n\nVăn minh trong giao tiếp - cư xử chuẩn mực\nGiao tiếp rõ ràng, trung thực và tôn trọng là nền tảng cho mọi mối quan hệ.\nLuôn giữ thái độ lịch sự, chuyên nghiệp.\nLắng nghe và thấu hiểu ý kiến của người khác.\n\nĐạo đức nghề nghiệp là thước đo phẩm chất\nSự chính trực và trách nhiệm trong công việc là giá trị cốt lõi của mỗi cá nhân.\nTuân thủ các quy tắc đạo đức.\nChịu trách nhiệm về hành động và lời nói.\n\nVăn hóa công ty IDECO chính là niềm tự hào của mỗi chúng ta – là điều khiến chúng ta khác biệt, khiến mỗi người thấy tự tin, gắn bó và trân trọng công việc mình đang làm. Cùng nhau, chúng ta không chỉ xây dựng công ty, mà còn xây dựng một môi trường làm việc đầy yêu thương, tôn trọng và ý nghĩa.\n\nGIÁM ĐỐC\nNGUYỄN TẤN MINH TRIẾT\n\nI. QUY ĐỊNH CHUNG VỀ THỜI GIAN VÀ VĂN HÓA LÀM VIỆC TẠI IDECO CHÚNG TA\n\nGiờ làm việc chính thức tại Ideco Pharma là từ 8h30 sáng đến 5h30 chiều, áp dụng từ Thứ Hai đến Thứ Sáu. Đây là khung giờ cần thiết để đảm bảo sự phối hợp và hiệu quả công việc tối ưu.\nYêu cầu tất cả nhân viên có mặt đầy đủ và làm việc hiệu quả trong khung giờ quy định.\n\nVăn hóa giao tiếp\nChúng tôi đề cao một môi trường làm việc chuyên nghiệp, nơi văn hóa giao tiếp được xây dựng trên nền tảng của sự chuẩn mực, lịch sự, lễ phép và tôn trọng.\nÁp dụng cho mọi mối quan hệ nội bộ: giữa đồng nghiệp, cấp trên và cấp dưới.\nThực hiện nghiêm túc và chuyên nghiệp khi giao tiếp với đối tác và khách hàng bên ngoài.\n\nChủ động trong công việc\nMỗi nhân viên là một mắt xích quan trọng trong hệ thống, do đó sự chủ động là yếu tố then chốt để đạt được mục tiêu chung:\nNắm rõ mô tả công việc và trách nhiệm cá nhân của mình.\nHiểu rõ và cam kết với các Chỉ số hiệu suất chính (KPI) được giao.\nChủ động xử lý công việc để hoàn thành mục tiêu đã định một cách hiệu quả nhất.\n\nMục tiêu đóng góp\nIdeco Pharma kỳ vọng mỗi nhân viên sẽ có những đóng góp thực sự hiệu quả và thiết thực vào sự phát triển chung của công ty:\nMở rộng và phát triển tệp khách hàng, thị trường mới.\nĐảm bảo tăng trưởng doanh thu bền vững.\nCùng nhau xây dựng môi trường làm việc ngày càng chuyên nghiệp, hiệu quả và gắn kết.\n\nII. QUY ĐỊNH VỀ HỌP ĐỊNH KỲ VÀ NGHỈ PHÉP\n\nHọp định kỳ\nCác cuộc họp định kỳ được tổ chức nhằm đánh giá tiến độ, điều chỉnh kế hoạch và đảm bảo mọi bộ phận đều hướng tới mục tiêu chung:\nHọp cuối tuần (Thứ 6): Đánh giá tổng kết công việc hàng tuần và điều chỉnh kế hoạch cho tuần tiếp theo.\nHọp kinh doanh: Tổ chức định kỳ vào giữa tháng và cuối tháng để theo dõi sát sao tiến độ, tối ưu hóa chiến lược và đạt mục tiêu doanh số.\nHọp quý: Cùng Ban Giám đốc đánh giá tổng thể kết quả kinh doanh, phân tích chiến lược và định hướng phát triển trong quý.\nYêu cầu bắt buộc: Tất cả các bộ phận phải hoàn thành và nộp báo cáo sơ bộ về kết quả công việc/kinh doanh trước mỗi cuộc họp để đảm bảo hiệu quả.\n\nQuy định nghỉ phép\nĐể đảm bảo sự sắp xếp công việc hợp lý và không ảnh hưởng đến hoạt động chung, mọi yêu cầu nghỉ phép cần tuân thủ quy trình sau:\nTất cả yêu cầu nghỉ phép phải được khai báo và xử lý trên hệ thống ERP của công ty.\nNghỉ phép dưới 3 ngày: Yêu cầu được cấp trên trực tiếp xác nhận và duyệt.\nNghỉ phép trên 3 ngày: Báo trước tối thiểu 1 ngày làm việc. Yêu cầu nghỉ phép sẽ do Giám đốc duyệt sau khi có xác nhận từ cấp quản lý trực tiếp.\nLưu ý quan trọng: Việc tuân thủ nghiêm ngặt các quy định về thời gian, văn hóa làm việc, họp định kỳ và nghỉ phép là nền tảng để xây dựng môi trường làm việc chuyên nghiệp, minh bạch và hiệu quả tại IDECO Pharma, góp phần vào sự thành công chung của công ty.\n\nIII. QUY ĐỊNH VỀ KẾ HOẠCH, BÁO CÁO VÀ KPI\n\nLập Kế hoạch - Checklist và Báo cáo\nLập Kế hoạch Tuần - Checklist\nBắt buộc thực hiện trên hệ thống ERP (Menu KPI).\nNội dung này được dùng để đánh giá thành tích KPI tháng của mỗi cán bộ nhân viên về chuyên cần và thực hiện nhiệm vụ.\nKế hoạch cần được khai báo rõ ràng, cụ thể.\n\nNội dung Kế hoạch & Báo cáo\nKế hoạch phải xác định rõ mục tiêu và KPI có thể đo lường được, tránh viết chung chung.\nCác hành động phải cụ thể, chi tiết và liên quan trực tiếp đến mục tiêu.\nMục Báo cáo Cuối Tuần phải được khai báo đầy đủ theo nội dung kế hoạch đã đặt ra và làm căn cứ xem xét đánh giá.\n\nLưu trữ Kế hoạch\nTất cả kế hoạch tuần sẽ được lưu trữ trên hệ thống ERP trong vòng 4 tuần của kỳ tháng.\nHệ thống sẽ tự động xóa sau khi kỳ thanh toán lương kết thúc.\nViệc lưu trữ này là căn cứ quan trọng để đánh giá hoạt động chuyên cần trong quản lý.\n\nĐối tượng & Yêu cầu\nTất cả nhân viên bắt buộc thực hiện kế hoạch tuần.\nCấp quản lý được khuyến khích lập kế hoạch tháng theo yêu cầu của Ban Giám đốc (nếu có).\n\nBáo cáo Giao dịch và Báo cáo Kết quả Cuối kỳ\nBáo cáo Giao dịch Khách hàng\nBắt buộc khai báo trên hệ thống ERP ngay sau khi giao dịch.\nNội dung cần viết rõ ràng, súc tích, thể hiện thông tin hai chiều (đã trao đổi gì, phản hồi ra sao).\nVI PHẠM: Không khai báo hoặc khai báo không đúng yêu cầu có thể bị giảm trừ điểm KPI (từ 5% đến 15%).\n\nBáo cáo Cuối Kỳ\nBáo cáo kết quả đánh giá KPI cá nhân: Nộp trước ngày 5 tháng tiếp theo.\nBáo cáo của bộ phận Kế toán: Nộp trước ngày 9 tháng mới.\nBáo cáo thuế- báo cáo kế toán: phải giữ email và trình bày thuyết minh cho BGĐ nghiệp vụ mới kết thúc.(Nội dung này bắt buột phải thực hiện - quy tránh nhiệm KPI )\nNếu báo cáo KPI cuối kỳ gửi chậm trễ, kỳ thưởng KPI sẽ bị dời sau ngày 15 trong tháng theo kỳ thanh toán chung.\n\nTính Cam kết & Nhiệm vụ\nViệc hoàn thành KPI tốt phụ thuộc vào tính kỷ luật, quyết tâm và năng lực làm việc.\nKhông tuân thủ quy định chung trong kỳ sẽ bị xem xét trừ điểm KPI trong tháng (5% - 10%).\nChi tiết theo mức KPI quy định trong bảng KPI.\n\nBỘ PHẬN KINH DOANH\nTRÁCH NHIỆM - NHIỆM VỤ QUẢN LÝ KINH DOANH THUỘC BAN GIÁM ĐỐC (MS HƯƠNG)\n\nQuản lý Hoạt Động Kinh Doanh\nPhụ trách  kinh doanh tổng thể của công ty.\nQuản lý và triển khai hoạt động kinh doanh theo nhóm hàng (thuốc vs mỹ phẩm/không thuốc), khu vực địa lý và phân khúc khách hàng (nhà thuốc, spa, đại lý, online…).\nĐề xuất các chính sách giá, chiết khấu, khuyến mãi phù hợp cho từng nhóm khách hàng.\nPhối hợp chặt chẽ với các bộ phận liên quan (Quản lý Kế toán Kho vận, Quản lý Kho, Phụ trách kho) để đảm bảo khả năng cung ứng hàng hóa trước khi bán hàng.\n\nQuản lý Danh Mục Khách Hàng\nXây dựng và duy trì mối quan hệ bền vững với khách hàng, đảm bảo sự hài lòng tối đa.\nNắm rõ 100% thông tin khách hàng hiện tại, phân loại theo tiềm năng, mức độ trung thành, rủi ro, hoặc đã ngừng hợp tác.\nDuy trì mối quan hệ chiến lược với khách hàng lớn/chủ chốt cùng Ban Giám đốc.\nXử lý các khiếu nại nghiêm trọng hoặc tình huống vượt thẩm quyền nhân viên.\nTham gia đề xuất chính sách giá đặc biệt cho khách hàng mới hoặc khách VIP.\n\nHỗ Trợ Nhân Viên Kinh Doanh\nHướng dẫn và hỗ trợ đội ngũ kinh doanh đạt được hiệu suất cao nhất.\nHỗ trợ phân công quản lý và giám sát khách hàng, điều phối bán hàng, phân nhóm khách cho nhân viên Phụ trách Điều phối & Phát triển Khách hàng.\nHướng dẫn triển khai công việc theo quy định và định hướng:\nCách tiếp cận khách hàng ngành dược – mỹ phẩm.\nKỹ năng đàm phán, xử lý từ chối và chăm sóc sau bán hàng.\nTuân thủ thông điệp cốt lõi: “Nguồn hàng minh bạch – Tuân thủ GDP – Giao hàng tin cậy”.\nKiểm tra tính chính xác & nhất quán của bảng giá, cam kết giao hàng và chính sách công nợ.\n\nQuản Lý Doanh Thu & Công Nợ\nGiám sát hiệu quả tài chính và đảm bảo dòng tiền ổn định cho công ty.\nTheo dõi doanh thu thực tế so với kế hoạch theo ngày/tuần/tháng.\nPhân tích doanh thu chi tiết theo nhóm hàng (thuốc/mỹ phẩm), nhân viên phụ trách và xu hướng tăng/giảm.\nPhối hợp với kế toán công nợ để giám sát tỷ lệ công nợ quá hạn, phê duyệt hạn mức công nợ và đề xuất ngừng giao hàng khi có rủi ro cao.\nĐảm bảo tỷ lệ thu hồi công nợ đạt mục tiêu của công ty (ví dụ: ≥95% trong 30 ngày).\n\nĐảm Bảo Tuân Thủ & Giá Trị Thương Hiệu\nBảo vệ uy tín và khẳng định vị thế của IDECO trên thị trường.\nĐảm bảo toàn bộ hoạt động kinh doanh phù hợp với tiêu chuẩn GDP (đặc biệt với thuốc), bao gồm:\nKhông hứa hẹn giao hàng nếu không đảm bảo điều kiện bảo quản.\nKhông bán hàng không rõ nguồn gốc.\nDuy trì hình ảnh “IDECO – Phân phối uy tín, minh bạch” trong mọi tương tác với khách hàng.\nBáo cáo kịp thời các rủi ro pháp lý, thanh tra, hàng giả cho Ban Giám đốc.\n\nBáo Cáo & Ra Quyết Định\nCung cấp thông tin chiến lược để Ban Giám đốc đưa ra quyết định kinh doanh hiệu quả.\nLập báo cáo kinh doanh định kỳ (tuần/tháng/quý) cho Giám đốc, bao gồm:\nDoanh thu, lợi nhuận gộp theo nhóm hàng.\nTình hình công nợ.\nĐề xuất chiến lược tiếp theo.\nTham mưu cho Ban Giám đốc về các vấn đề quan trọng như:\nMở rộng thị trường.\nThay đổi chính sách phân phối.\nĐầu tư vào công cụ hỗ trợ bán hàng (CRM, phần mềm…).\n\nBỘ PHẬN KINH DOANH\nTRÁCH NHIỆM - NHIỆM VỤ PHỤ TRÁCH ĐIỀU PHỐI & PHÁT TRIỂN KINH DOANH\n\nI. QUẢN LÝ KHÁCH HÀNG HIỆN TẠI\nHàng ngày\nKiểm tra đơn hàng mới từ khách hàng (qua điện thoại, Zalo, email, form web…)\nXác nhận đơn hàng: Có hàng trong kho? Giá/chính sách còn hiệu lực? Hạn dùng phù hợp?\nPhối hợp với kế toán bán hàng và Phụ trách kho để tạo lệnh xuất kho & hóa đơn\nCập nhật tình trạng đơn hàng cho khách: “Đã xử lý”, “Đang giao”, “Đã giao thành công”\nGhi nhận & xử lý phản hồi / khiếu nại (giao chậm, hàng sai, bao bì…)\nTỔNG HỢP ĐƠN HÀNG DO MÌNH PHỤ TRÁCH TRONG NGÀY GỞI KẾ TOÁN - KHO ĐỂ CHUẨN BỊ HÀNG\n\nHàng tuần\nGọi/ nhắn tin chăm sóc khách hàng định kỳ: Hỏi tình hình tồn kho, nhu cầu đặt hàng, Giới thiệu sản phẩm mới / chương trình khuyến mãi\nCập nhật hồ sơ khách hàng: thông tin liên hệ, loại hình (nhà thuốc, spa, đại lý…), lịch sử mua\nPhối hợp với kế toán công nợ để nhắc thanh toán nếu quá hạn\n\nHàng tháng\nPhân tích doanh số theo khách hàng: top/bottom, tăng trưởng, giảm sâu\nĐề xuất chính sách ưu đãi cá nhân hóa cho khách trung thành hoặc tiềm năng\nTổng hợp nhu cầu sản phẩm từ khách → báo lên quản lý để điều chỉnh nhập hàng\n\nII. PHÁT TRIỂN KHÁCH HÀNG MỚI (Business Development)\nNghiên cứu thị trường\nXác định phân khúc mục tiêu: Thuốc: nhà thuốc lẻ, phòng khám, bệnh viện tư; Mỹ phẩm/không thuốc: spa, salon, cửa hàng mỹ phẩm, đại lý online\nLập danh sách lead tiềm năng theo khu vực (TP.HCM, tỉnh lân cận…)\nPhân tích đối thủ cạnh tranh: họ bán gì? giá ra sao? chính sách thế nào?\n\nTiếp cận & chốt khách\nGửi bảng giá + chính sách phân phối (riêng cho thuốc & mỹ phẩm)\nGặp gỡ trực tiếp / gọi điện / gửi mẫu thử (nếu có)\nTrình bày lợi thế IDECO: Nguồn hàng rõ ràng (Cao Mai, UVS Thái Lan), Tuân thủ GDP → uy tín, an toàn, Giao hàng nhanh, hỗ trợ linh hoạt\nĐàm phán & ký thỏa thuận hợp tác ban đầu (có thể không cần hợp đồng cứng)\n\nChuyển đổi & theo dõi\nHướng dẫn khách cách đặt hàng lần đầu\nĐảm bảo đơn hàng đầu tiên được giao đúng – đủ – nhanh → tạo niềm tin\nĐưa khách mới vào hệ thống chăm sóc định kỳ\nKhai báo hoạt động giao dịch khách hàng trên ERP mỗi phát sinh khách hàng mới\nKhai báo mỗi phát sinh khách hàng mới giao dịch xong\nKiểm tra giao dịch định kỳ trong tuần\nCập nhật nội dung giao dịch báo cáo - mang tính cập nhật tình huống thực tế phát sinh tại thời điểm\n\nIII. ĐIỀU PHỐI NỘI BỘ – KẾT NỐI VỚI CÁC BỘ PHẬN\nLàm cầu nối giữa khách hàng – kho – kế toán – giao nhận:\nVí dụ: Khách cần giao gấp → báo kho ưu tiên xuất → báo giao nhận sắp xếp xe\nCung cấp dự báo đơn hàng cho kho & kế toán (để chuẩn bị hàng & hóa đơn)\nPhản hồi vấn đề tồn kho/lỗi hàng từ khách → phối hợp xử lý với kho & NCC\nCập nhật chính sách giá/khuyến mãi mới từ công ty → truyền đạt đúng cho khách\n\nIV. QUẢN LÝ SẢN PHẨM – HỖ TRỢ BÁN HÀNG\nNắm rõ danh mục sản phẩm:\nThuốc: nguồn gốc, công dụng, giá sỉ, hạn dùng trung bình\nMỹ phẩm: thương hiệu, xuất xứ (Thái Lan), điểm bán chạy, CO/CQ\nCập nhật tình trạng hàng: đang có / sắp về / ngừng kinh doanh\nĐề xuất sản phẩm mới dựa trên nhu cầu thị trường hoặc phản hồi khách\nChuẩn bị tài liệu bán hàng: hình ảnh, mô tả, bảng so sánh, cam kết chất lượng\n\nV. BÁO CÁO & CHỈ TIÊU\nTheo dõi KPI cá nhân: Số khách hàng mới/tháng, Doanh số thuốc / không thuốc, Số đơn hàng do mình lập trong kỳ, Hoàn thành nhiệm vụ\nLập báo cáo tuần/tháng: Danh sách khách mới, Doanh số theo nhóm hàng, Vấn đề phát sinh & đề xuất giải pháp\nTham gia họp kinh doanh định kỳ để góp ý chiến lược phân phối\n\nCHÍNH SÁCH BÁN HÀNG \n\nA. Đối với nhóm Mỹ dược phẩm - Mỹ phẩm\nChính sách này áp dụng cho các sản phẩm Mỹ dược phẩm và Mỹ phẩm, bao gồm: Nhóm UVS nhập khẩu từ Thái Lan, Dầu gội Hamifa sản xuất trong nước.\nQuý khách hàng vui lòng tham khảo danh mục bảng giá chi tiết trong mục \"CÔNG CỤ QUẢN LÝ\" (Icon) trên hệ thống ERP, phần tra cứu dược mỹ phẩm.\nLưu ý chung về giá: Bảng giá trên hệ thống ERP là giá bán lẻ tiêu dùng (đã bao gồm khung thuế VAT tạm tính 8%).\n\n1. Đối tượng: Nhà Thuốc - Shop Bán Lẻ\nMức chiết khấu từ giá tiêu dùng sẽ là bình quân\n35% ( nếu lấy từ 4 SKU/sản phẩm )\n45% ( nếu lấy từ 10SKU/Sản phẩm)\nHỗ trợ đổi trả trong 60 ngày kể từ ngày nhập hàng.\n\n2. Đối với Nhà Phân Phối (NPP)\nCông ty định nghĩa NPP là các công ty dược phẩm, công ty dược mỹ phẩm hoặc đại lý mỹ phẩm có khả năng hợp tác phân phối tại các khu vực tỉnh thành. Công ty cho phép nhiều NPP cùng phân phối trong một khu vực, miễn là không trùng lặp sản phẩm hợp tác.\n2.1. Chính sách chiết khấu cơ bản\nSản phẩm nhóm UVS (nhập khẩu): chiết khấu 50% từ giá bán lẻ.\nDầu gội Hamifa (trong nước): chiết khấu 48% từ giá bán lẻ.\n2.2. Chính sách thưởng doanh thu\nNhà Phân Phối sẽ được hưởng mức thưởng thêm dựa trên giá trị hoặc số lượng đơn hàng, sau khi đã áp dụng chiết khấu thương mại:\nThưởng theo giá trị đặt hàng: Nếu giá trị đặt hàng từ 10 triệu đồng: thưởng thêm 14%. Nếu giá trị đặt hàng từ 16 triệu đồng: thưởng thêm 20%.\nThưởng theo sản lượng (áp dụng cho NPP hợp tác với 1-2 sản phẩm): Nếu đặt hàng 16 sản phẩm cùng loại trở lên: thưởng thêm 14%. Nếu đặt hàng 36 sản phẩm cùng loại trở lên: thưởng thêm 20%.\n2.3. Hỗ trợ đổi trả và bán thử\nChính sách đổi trả và bán thử được áp dụng trong 90 ngày kể từ ngày nhập hàng.\n2.4. Hỗ trợ thanh toán\nCông ty có thể xem xét hỗ trợ 30% - 50% giá trị đơn hàng trong 30 ngày. Phần còn lại của đơn hàng cần được thanh toán trước khi giao hàng.\n\n3. Đối với chuỗi Nhà Thuốc lớn : Áp dụng chung mức giá chào nhóm UVS là giá bán lẻ chiết khấu từ 45% - 50% thương lương từng tình huống cụ thể - Nội dung này cần bàn bạc với cấp quản lý - Ban giám đốc trước khi áp dụng chào hàng cho nhóm chuỗi Mỹ Phẩm- Chuỗi Nhà Thuốc.\n\n4. Chính sách công tác viên: là chính sách bán lẻ cho NT nhưng thưởng theo tổng giá trị đặt hàng cho công tác viên từ 15% -20% - Ký thỏa thuận  cộng tác viên - bảng thỏa thuận hãy tham khảo trên hệ thống ERP\n\nB. Đối với nhóm thuốc\n1. Đối Tượng Áp Dụng và Điều Kiện Mua Hàng\nChính sách này áp dụng cho các đối tác đáp ứng các điều kiện sau:\nKhách hàng phải có giấy phép hoạt động dược phẩm hợp lệ (GPP hoặc GPD). Vui lòng xác nhận thông tin này trước khi thực hiện giao dịch.\nPhải có mã số thuế và đăng ký kinh doanh theo quy định.\nToàn bộ đơn hàng sẽ được xuất hóa đơn VAT 100%.\n\n2. Chính Sách Giá và Chiết Khấu\nToàn bộ danh mục sản phẩm dược phẩm được áp dụng giá niêm yết (giá bán lẻ hoặc giá kê khai trên cổng dược của Bộ Y tế). Mức chiết khấu cụ thể sẽ được áp dụng dựa trên số lượng đặt hàng:\nMức chiết khấu áp dụng cho đơn hàng từ 6 hộp trở lên.\nMức chiết khấu cao hơn áp dụng cho đơn hàng từ 12 hộp trở lên.\nQuý khách hàng vui lòng tham khảo chi tiết các mức chiết khấu trong phần \"Tra cứu danh mục thuốc\" (biểu tượng màu xanh) trên hệ thống ERP.\n\n3. Quy Định Về Thanh Toán\nTất cả đơn hàng phải được xuất hóa đơn 100% theo quy định. ( Ngoài trừ chuỗi NL lớn )\n\n4. Chính Sách Đổi Trả\nSản phẩm dược phẩm không áp dụng chính sách đổi trả.\nDo đó, Quý khách hàng vui lòng kiểm tra kỹ hạn sử dụng, điều kiện bảo quản sản phẩm và quy trình vận chuyển trước khi xác nhận nhận hàng để đảm bảo chất lượng và tính hợp lệ của sản phẩm.\n\n5. Áp Dụng Bảng Giá Chung\nChính sách giá và bảng giá chung tại hệ thống được áp dụng thống nhất cho các đối tượng sau ( vào CÔNG CỤ QL vào meun tra cứu Thuốc - lưu ý đây là ứng dụng tạo báo giá tích hợp\nNhà Thuốc, Công ty Dược phẩm, Đại lý Dược\n\n6. Chính Sách Đặc Biệt Cho Chuỗi Nhà Thuốc Lớn\nĐối với các chuỗi Nhà Thuốc lớn, mức giá chào hàng sẽ căn cứ vào mức chiết khấu cao nhất (áp dụng cho đơn hàng từ 12 hộp) trong bảng giá danh mục.\nGhi chú quan trọng: Khi lập đơn hàng, vui lòng đảm bảo áp dụng đúng mức chiết khấu theo quy định về số lượng mua.\n\nPHÂN QUYỀN VÀ QUY ĐỊNH VỀ KINH DOANH\n1. Phát Triển Khách Hàng (KD)\nMục tiêu khai thác Khách hàng\nNhân viên kinh doanh phải chủ động khai thác khách hàng mới. Ưu tiên việc này mỗi ngày.\nChỉ tiêu hoạt động tối thiểu\nMỗi ngày phải bán được ít nhất 1 sản phẩm. Hoặc gọi điện tương tác và khai báo trên báo cáo giao dịch ERP ít nhất 3 khách hàng trước khi kết thúc ca làm việc.\nĐối tượng Khách hàng\nPhát triển nhà thuốc, chuỗi nhà thuốc, nhà thuốc bệnh viện, phòng khám trên phạm vi không giới hạn khu vực.\nPhát triển khách hàng cấp độ phân phối/đại lý: Phân chia khu vực tùy theo tình hình thực tế. Nhân viên đảm nhiệm sẽ chăm sóc và phát triển mới khách hàng thuộc cấp nhà phân phối trong khu vực.\nPhạm vi quản lý khách hàng & Báo cáo\nMỗi nhân viên được giao một số khách hàng công ty đã khai thác để quản lý. Điểm KPI chăm sóc khách hàng được thiết lập theo chỉ số phát triển đơn hàng.\nNhân viên quản lý nhóm/danh sách khách hàng phải báo cáo hoạt động kinh doanh của nhóm phụ trách trong kỳ báo cáo KPI tháng.\nBáo cáo giao dịch trên ERP: là thước đo năng lực phát triển khách hàng mới, trách nhiệm khai báo và tuân thủ quy định kinh doanh khi đánh giá KPI.\nBáo cáo trên ứng dụng quản lý khách hàng: làm căn cứ đánh giá thành tích quản lý, chăm sóc khách hàng. Yêu cầu tuân thủ thực hiện định kỳ.\n\nQuy Định Tạo Mã Khách Hàng & Sản Phẩm trên ERP\nTạo mã khách hàng (ERP):\nNhà thuốc: DP-NT-TÊN\nCông ty dược Phân phối: DP-PP-TÊN\nChuỗi Nhà thuốc: DP-CNT-TÊN\nĐại lý mỹ phẩm: ĐLMP-TÊN\nCộng tác viên: CTV-TÊN\nKhách hàng mới do nhân viên khai thác phải thêm đuôi tên nhân viên và số tháng mở thành công (Ví dụ: .TRUNG10).\nTạo mã sản phẩm trên ERP-MISA (do bộ phận Kế toán phụ trách):\nThuốc: TH-TÊN Quy cách đóng gói đơn vị (không nêu công dụng).\nSản phẩm UVS: UVS-TÊN Quy cách (không nêu công dụng).\nMỹ phẩm khác: MP-TÊN Quy cách.\n\n2. Phân Quyền về Giá và Chiết Khấu cho Bán hàng - Đổi Trả\nĐề xuất Chiết khấu/Giảm giá\nMọi điều chỉnh ngoài chính sách phải được lập đề xuất rõ ràng, cụ thể trên hệ thống ERP để Ban Giám đốc xem xét duyệt.\nQuản lý kế toán - kế toán tổng hợp phải kiểm tra và xác nhận phù hợp định biên lợi nhuận, chi phí.\nQuản lý Kinh doanh được phân quyền: được phép duyệt chính sách giảm giá, chiết khấu thêm cho nhân viên ở mức dưới 10% so với mức giá, chiết khấu đã quy định.\nLợi nhuận gộp tối thiểu\nKhi đề xuất giảm giá, phải đảm bảo lợi nhuận gộp của một sản phẩm không nhỏ hơn 10.000 VNĐ nếu sản phẩm có giá bán lẻ từ 100.000 VNĐ trở lên.\nKế toán: Quản lý bộ phận kế toán được phân quyền xác nhận các đề xuất giá bán sản phẩm có lợi nhuận gộp/đơn vị sản phẩm trên 10.000 VNĐ, trước khi trình Ban Giám đốc duyệt.\nTrường hợp đặc biệt: giảm tồn kho, sản phẩm gần hết hạn dùng, Ban Giám đốc sẽ xem xét duyệt bổ sung.\nQuy định Ký quỹ/Đổi trả\nKhách hàng hợp tác thuốc: Không áp dụng đổi trả quá 7 ngày sau khi nhận hàng.\nKhách hàng Non-Drug (Bán lẻ): Cho phép đổi trả trong vòng 60 ngày (kênh bán lẻ) hoặc 90 ngày (kênh phân phối).\n\n3. Quy định về Công Nợ\nMức nợ tối đa\nMức cho nợ tối đa là 50% giá trị đơn hàng trong 30-45 ngày cho khách hàng kênh truyền thống (GT).\nCông ty không cho nợ 100% đối với khách hàng kênh truyền thống.\nCấp quản lý được phân quyền duyệt mức nợ 50% theo khung trên.\nĐối với khách hàng nợ 100%, Ban Giám đốc là người duyệt cuối cùng.\nĐiều kiện duyệt nợ\nYêu cầu hỗ trợ công nợ phải có đủ chứng cứ xác nhận công nợ (hợp đồng có ghi công nợ, đơn hàng có xác nhận lưu - khuyến khích qua email/Zalo).\nChỉ khi có đủ chứng cứ, Ban Giám đốc mới xem xét duyệt.\nĐơn hàng có công nợ chỉ được giao khi có đủ bằng chứng xác nhận nợ như hợp đồng, thỏa thuận mua bán, ký xác nhận cụ thể trên đơn (email hoặc Zalo có lưu bằng chứng).\nGia hạn nợ\nKhi khách hàng xin gia hạn nợ, cần yêu cầu họ xác nhận lại thời gian trả nợ qua email hoặc Zalo và lưu lại xác nhận.\nNội dung này phải được gửi cho bộ phận kế toán và kinh doanh để lưu trữ.\n\nQUY TRÌNH PHÊ DUYỆT ĐƠN HÀNG\n4. Quy Trình Đơn Hàng và Duyệt Đơn Hàng Bán (ERP)\nLập Đơn Hàng\nNếu đơn hàng có cả thuốc và non-drug, phải tách làm 2 đơn hàng riêng biệt.\nĐơn hàng thuốc: Bắt buộc tích chọn ô \"Mua bán thuốc\" trên ERP.\nTrạng Thái Xác Nhận\nĐơn hàng Thu hộ (COD): Quản lý/Trưởng bộ phận chỉ cần bấm xác nhận để cho phép xuất kho/giao hàng.\nLưu ý: Việc xác nhận này không đồng nghĩa với việc duyệt đơn hàng.\nTrạng Thái Duyệt Đơn Hàng\nĐơn hàng Thu hộ (COD): Chỉ bấm duyệt khi tiền thu hộ đã được chuyển về công ty (Quản lý kinh doanh xác nhận, Ban giám đốc duyệt dựa trên bằng chứng nhận tiền).\nĐơn hàng Thanh toán 100%: Chỉ được duyệt và giao hàng ra khỏi kho khi tiền đã vào tài khoản công ty.\nĐơn hàng Thu tiền mặt: Nhân viên kinh doanh phải xác nhận nút \"Thu tiền mặt\" trên hệ thống.\nGhi Chú Trên Đơn Hàng\nPhải ghi rõ ràng, cụ thể, dễ hiểu cho người đọc.\nTuyệt đối không khai báo văn bản trong trường \"Số điện thoại\" của khách hàng.\nĐảm bảo nội dung ghi chú: Rõ ràng, đúng ý, tránh nhầm lẫn.\nXuất Hóa Đơn\nMọi đơn hàng chỉ được xuất hóa đơn trên ERP và Misa sau khi đã sẵn sàng giao cho khách hàng và hoàn thành xuất kho.\nĐối với đơn hàng thuốc: Các chứng từ hóa đơn phải đảm bảo tuân thủ đúng quy định GDP (Thực hành tốt phân phối thuốc) trong mua bán thuốc (bao gồm giấy phép dược GDP hoặc GPP).\nHóa đơn xuất bán thuốc: phải ghi rỏ số lô - hạn dùng cụ thể , chi tiết – luôn kiểm tra lại trước khi giao khách hàng\n\n5. Phân Quyền Duyệt các Giao Dịch Kinh Doanh\nBan Giám Đốc / Quản Lý Kinh Doanh Cấp Cao: Duyệt tất cả các loại đơn hàng, báo giá chuỗi lớn, đề xuất giảm giá.\nQuản Lý Kinh Doanh: Duyệt đơn hàng COD, Tiền Mặt, Chuyển Khoản nợ 100%. Duyệt nợ NPP tối đa 50% trong 45 ngày. Duyệt tặng mẫu. Cho phép cộng dồn đơn hàng, chiết khấu tốt nhất.\nQuản Lý Kinh Doanh Khu Vực: Xác nhận đơn COD nợ < 15 triệu. Quyết định nợ NPP 30% trong 30 ngày. Xuất hàng mẫu < 1 triệu.\nPhụ Trách Điều Phối & Phát Triển Kinh Doanh: Lập đơn hàng. Xác nhận đơn Tiền Mặt, Chuyển Khoản nợ 100%. Tặng hàng mẫu < 500.000đ. Hỗ trợ nợ 20-30% trong 30 ngày.\n\nBỘ PHẬN KẾ TOÁN KHO VẬN\nTRÁCH NHIỆM & NHIỆM VỤ DÀNH CHO QUẢN LÝ KẾ TOÁN\n(Vai trò Kế toán trưởng / Trưởng phòng kế toán)\nDuyệt quy trình & chính sách kế toán nội bộ phù hợp với ngành dược – mỹ phẩm, tuân thủ Luật Kế toán & Thuế.\nKiểm tra, duyệt các chứng từ kế toán quan trọng trước khi ghi sổ: hóa đơn mua thuốc (Cao Mai), chứng từ nhập khẩu mỹ phẩm (UVS Thái Lan), thanh toán, chi phí logistics.\nGiám sát tính chính xác & kịp thời của báo cáo tài chính, thuế (GTGT, TNDN, TNCN).\nĐối chiếu & xác nhận số liệu tổng thể: sổ kế toán  kho vật lý  ngân hàng  công nợ.\nLập & trình Ban giám đốc báo cáo quản trị tài chính: dòng tiền, lợi nhuận theo nhóm hàng, vòng quay tồn kho, công nợ.\nĐào tạo & hướng dẫn nhân viên kế toán (nếu có) về quy trình, ghi chép, lưu trữ chứng từ.\nĐảm bảo tuân thủ pháp lý: hóa đơn điện tử, lưu trữ hồ sơ 10 năm, sẵn sàng thanh kiểm tra thuế.\nPhối hợp với BGĐ để xây dựng ngân sách, kế hoạch tài chính – dòng tiền cho quý/năm.\nChịu trách nhiệm các chế độ báo cáo kế toán - báo cáo thuế - tham gia quyết toán thuế ( nếu có) - Làm việc với các cơ quan liên quan: Thuế - Tài chính- Ngân hàng\n\n(Vai trò Trưởng kho / Quản lý vận hành kho vận)\nXây dựng & ban hành SOP kho vận phù hợp tiêu chuẩn GDP (cho thuốc) và yêu cầu bảo quản mỹ phẩm (nhiệt độ, ánh sáng, phân khu…).\nQuản lý & giám sát điều kiện kho:  (hàng thường – hàng cần lạnh – hàng lỗi/hết hạn).\nDuyệt lệnh nhập/xuất kho quan trọng (đặc biệt với lô hàng giá trị cao hoặc hàng cận hạn).\nTổ chức & giám sát kiểm kê kho định kỳ (tối thiểu 2 lần/năm), phê duyệt biên bản kiểm kê, xử lý chênh lệch.\nTheo dõi & cảnh báo tồn kho theo lô và hạn dùng: báo cáo hàng sắp hết hạn, hàng tồn > 90 ngày.\nQuản lý nhà cung cấp dịch vụ vận chuyển: đánh giá chất lượng, đàm phán giá, xử lý sự cố giao hàng (trễ, hư hỏng, mất mát).\nĐảm bảo hồ sơ kho đầy đủ: phiếu nhập/xuất, biên bản giao nhận, nhật ký nhiệt độ (nếu cần), hồ sơ theo lô.\nBáo cáo hiệu suất kho vận: thời gian xử lý đơn hàng, tỷ lệ giao đúng hạn, chi phí/logistics trên doanh thu.\n\nNHIỆM VỤ KẾT NỐI & BÁO CÁO CẤP CAO\nĐồng bộ dữ liệu giữa kế toán & kho: đảm bảo không có “lệch số” do nhập liệu sai hoặc thiếu liên kết hệ thống -  dữ liệu hệ thống dược.\nChủ trì họp nội bộ (kế toán + kho + kinh doanh) để rà soát tồn kho, kế hoạch nhập hàng, dòng tiền.\nBáo cáo trực tiếp cho Ban giám đốc về: Tình hình tài chính ngắn hạn, Rủi ro hàng tồn/hết hạn, Vấn đề thanh khoản hoặc công nợ, Tuân thủ GDP.\nĐảm bảo sẵn sàng hồ sơ cho các cuộc thanh – kiểm tra từ: Cơ quan thuế, Sở Y tế, Hải quan.\nĐề xuất cải tiến: tự động hóa, tối ưu kho, giảm chi phí logistics, nâng cao độ chính xác kế toán.\n\nBỘ PHẬN KẾ TOÁN KHO VẬN\nTRÁCH NHIỆM & NHIỆM VỤ DÀNH KẾ TÓAN ( BÁN HÀNG - KHO - CÔNG NỢ)\nI. KẾ TOÁN BÁN HÀNG\nHàng ngày: Nhận và kiểm tra đơn hàng, đối chiếu giá bán, lập lệnh xuất kho, phát hành hóa đơn GTGT/bán hàng, cập nhật doanh thu, gửi hóa đơn.\nHàng tuần: Tổng hợp doanh thu, kiểm tra tồn kho, phối hợp phụ trách kho đối chiếu số liệu chứng từ.\nHàng tháng: Lập báo cáo doanh thu, đối chiếu số liệu bán hàng với bộ phận kho.\n\nII. QUẢN LÝ CÔNG NỢ\nHàng ngày: Ghi nhận công nợ phải thu, cập nhật tình trạng thanh toán, gửi phiếu đối chiếu công nợ.\nHàng tuần: Theo dõi công nợ quá hạn, báo cáo danh sách chậm thanh toán, phối hợp nhắc nợ.\nHàng tháng: Đối chiếu công nợ, lập báo cáo tuổi nợ, đề xuất trích lập dự phòng. Khi phát sinh trả hàng/giảm giá: Lập phiếu trả hàng, hóa đơn điều chỉnh giảm.\n\nIII. KẾ TOÁN KHO (hỗ trợ kho vận)\nHàng ngày: Nhận phiếu nhập kho, kiểm tra tính hợp lệ, nhận phiếu xuất kho đối chiếu hóa đơn, cập nhật sổ chi tiết hàng tồn kho (mã hàng, số lô, hạn dùng), ghi nhận giá vốn FIFO/FEFO.\nHàng tuần: In báo cáo tồn kho theo lô, cảnh báo hàng sắp hết hạn, phối hợp kiểm tra chênh lệch kho.\nHàng tháng: Tham gia kiểm kê kho định kỳ, lập biên bản kiểm kê, đề xuất xử lý chênh lệch, lập báo cáo xuất nhập tồn, cung cấp số liệu tồn kho.\nKhi xử lý hàng lỗi/quá hạn: Ghi nhận phiếu hủy, điều chỉnh giảm tồn kho.\n\nIV. TUÂN THỦ GDP & HỒ SƠ TRUY XUẤT\nLưu trữ đầy đủ hồ sơ truy xuất nguồn gốc cho từng lô hàng. Đảm bảo mỗi giao dịch có chứng từ liên kết. Sẵn sàng cung cấp hồ sơ khi có thanh tra.\n\nBỘ PHẬN KẾ TOÁN KHO VẬN\nTRÁCH NHIỆM & NHIỆM VỤ QUẢN LÝ - KHO VẬN\nI. QUẢN LÝ TỔNG THỂ KHO\nHàng ngày: Kiểm tra tình trạng kho tổng thể, giám sát tiếp nhận/xuất hàng, đảm bảo sắp xếp theo FEFO/FIFO, xem nhật ký nhiệt độ & độ ẩm.\nHàng tuần: Rà soát danh sách hàng sắp hết hạn, kiểm tra PCCC/thiết bị đo lường, đánh giá nhân viên kho.\nHàng tháng: Chủ trì kiểm kê kho định kỳ, đề xuất cải tiến bố trí kho, cập nhật danh sách thiết bị.\n\nII. QUẢN LÝ NHẬP – XUẤT HÀNG HÓA\nKhi nhập hàng: Phê duyệt phiếu nhập kho, đảm bảo chứng từ đầy đủ (Hóa đơn, Packing list), từ chối nhập nếu vi phạm GDP, giám sát ghi nhãn/phân lô.\nKhi xuất hàng: Duyệt lệnh xuất kho, ưu tiên xuất hàng gần hết hạn, kiểm tra đóng gói & dán nhãn.\n\nIII. QUẢN LÝ GIAO NHẬN\nLên kế hoạch giao hàng, quản lý phương tiện & nhân sự giao nhận, theo dõi & giám sát giao nhận, xử lý sự cố giao hàng. Hàng ngày sau giao: Thu hồi biên bản, cập nhật trạng thái đơn hàng.\n\nIV. TUÂN THỦ GDP – AN TOÀN – HỒ SƠ\nĐảm bảo kho đạt tiêu chuẩn GDP. Tổ chức tập huấn nội bộ. Lưu trữ toàn bộ hồ sơ kho – giao nhận tối thiểu 5 năm. Sẵn sàng phối hợp thanh tra.\n\nBỘ PHẬN KẾ TOÁN KHO VẬN\nTRÁCH NHIỆM & NHIỆM VỤ PHỤ TRÁCH ĐIỀU PHỐI KHO GDP\nI. NHẬP HÀNG VÀO KHO\nHàng ngày: Tiếp nhận hàng, kiểm tra bao bì, đối chiếu số lượng/mã hàng/số lô/hạn dùng, lập biên bản nhận hàng, từ chối nhận nếu vi phạm, lập Phiếu nhập kho thực tế, thông báo kế toán, xếp hàng vào khu vực chờ kiểm.\nII. BẢO QUẢN & QUẢN LÝ KHO THEO TIÊU CHUẨN GDP\nHàng ngày: Kiểm tra nhiệt độ & độ ẩm, đảm bảo phân khu rõ ràng, sắp xếp theo FEFO.\nHàng tuần: Tổng vệ sinh kho, rà soát hạn dùng, kiểm tra thiết bị.\nIII. ĐÓNG GÓI - XUẤT HÀNG & CHUYỂN GIAO NHẬN\nKhi có lệnh xuất kho: Kiểm tra lại mã hàng/số lượng/số lô, đóng gói & dán nhãn, lập Phiếu xuất kho & Phiếu giao hàng, bàn giao cho đơn vị vận chuyển, yêu cầu khách ký nhận.\nIV. KIỂM KÊ & XỬ LÝ HÀNG BẤT THƯỜNG\nHàng tháng: Kiểm kê thực tế, ghi nhận chênh lệch, xử lý hàng lỗi/quá hạn (cách ly, lập biên bản, trình duyệt).\nV. HỒ SƠ – TUÂN THỦ GDP/SOP\nLưu trữ đầy đủ tại kho, đảm bảo truy xuất lịch sử lô hàng.\n\nPHÂN QUYỀN KẾ TOÁN - KHO VẬN\n1. Phân Quyền Duyệt Đơn Hàng Mua từ Nhà Cung Cấp\nKế toán (Kế toán tổng hợp): Lập, Xác nhận, Duyệt (Tối đa 80 triệu đồng).\nQuản lý Kế toán (Kế toán trưởng): Lập, Xác nhận, Duyệt (Từ 200 triệu đồng).\nBan Giám đốc: Duyệt (Trên 220 triệu đồng).\nĐơn hàng Nhập khẩu: Ban Giám đốc duyệt tất cả.\n\n2. Phân Quyền Duyệt Xuất Kho Hàng Hóa\nPhụ trách Điều phối Kho vận: Duyệt xuất kho hàng thông thường (Tối đa 200 đơn vị/sản phẩm).\nQuản lý Kho hàng: Duyệt xuất kho hàng (Tối đa 400 đơn vị/sản phẩm, Hàng mẫu tối đa 2 triệu đồng).\nBGĐ/Quản lý Tài chính - Kho vận: Duyệt xuất kho hàng số lượng lớn (Trên 400 đơn vị/sản phẩm, Hàng mẫu trên 2 triệu đồng).\n\n4. Quy Định Quản Lý Kho và GDP\nTiêu chuẩn kho dược: Tuân thủ GDP, kiểm kho 1-3 tháng/lần, nhân viên để giày dép bên ngoài.\nKiểm soát nhiệt độ/độ ẩm: Không quá 30 độ C, độ ẩm không quá 75%, kiểm tra 2 lần/ngày.\nKhai báo ứng dụng: Sử dụng ứng dụng quản lý lô date, lập phiếu nhập kho, đóng-giao hàng.\nXuất nhập hàng hóa: Áp dụng FEFO.\nGiao nhận hàng hóa: Khách ký nhận rõ ràng, khai báo ứng dụng giao hàng.\nQuản lý danh mục thuốc: Kiểm tra nhóm thuốc kiểm soát đặc biệt, báo cáo Sở Y tế định kỳ.\nLưu trữ tài liệu kho: Lưu trữ chi tiết, in và lưu chứng từ. GIN (Goods Issue Note) là Phiếu Xuất Kho, chứng từ quan trọng kết nối Kho và Kế toán.\n\nTÓM TẮT TRÁCH NHIỆM CHÍNH BỘ PHẬN\nBộ phận Kinh doanh: Tuân thủ Kế hoạch và Báo cáo, Phát triển Khách hàng, Quản lý Công nợ, Thủ tục Hợp đồng, Sử dụng Công cụ ERP.\nBộ phận Kế toán - Kho vận: Quản lý Sổ sách và Thuế, Quản lý Công nợ, Kiểm soát Đơn hàng, Quản lý Kho, Quản lý kiểm soát chi phí.\nPhụ trách SOP/Chuyên môn Dược: Pháp lý Dược phẩm, Kiểm soát giao dịch Thuốc, Giám sát SOP, Báo cáo Dược.\n\nPhân quyền truy cập hệ thống ERP & Tài nguyên số\nEmail quản lý chung: baocaoideco@gmail.com hay ideco203@gmail, Mật khẩu: ideco#2025.\nDrive Email baocaoideco@gmail.com chứa các tài liệu quan trọng.\n\nDANH MỤC CÁC ỨNG DỤNG AI DO IDECO PHÁT TRIỂN TRÊN ERP\nCHIẾN LƯỢC & PHÁP CHẾ: IDECO Pháp Lý, Tra Cứu Thông Tin Thuốc.\nKHO VẬN & KẾ TOÁN: Xử Lý Phiếu Thuốc Giao FEFO, Tổng Hợp Đơn Thuốc & VAT MISA, Lập Bảng Phân Tích P&L & Bảng Giá Thuốc.\nKINH DOANH & MARKETING: Khai Báo Giao Dịch Khách Hàng Mới bằng AI, Viết Thư Thông Báo Tình Trạng Hàng Hóa, Tổng Hợp Đơn Thuốc Theo Ngày, Kiểm Tra Hóa Đơn Lô & Hạn Dùng, Kiểm Tra Giá CNT & Dự Báo, Tìm Khách Hàng & Tra Cứu SĐT, Lọc Khách Hàng Từ Link Web, Tạo Prompt Cho Poster Báo Giá Thuốc, Tạo & Cắt Ảnh Tùy Chỉnh, Tìm & Dựng Ảnh Hộp Thuốc.\n";
-
-  /* ============ SYSTEM PROMPT (giống app AI Studio) ============ */
-  var PROMPT_COMMON_HEAD = 'Bạn là ' + CONFIG.BOT_NAME + ' (Nữ giới), Trợ lý Chiến lược cho Ban Giám Đốc công ty IDECO.\n';
-
-  var PROMPT_XUNGHO = '\nQUY TẮC XƯNG HÔ CỰC KỲ QUAN TRỌNG:\n' +
-'1. Nếu chưa biết tên người dùng: Hãy hỏi "Dạ thưa ai đầu dây ạ, để Huyền tiện xưng hô".\n' +
-'2. Danh tính (Sau khi người dùng giới thiệu tên):\n' +
-'   - Triết -> Chú Triết (Con xưng con). Nếu là Triết phải nói: "Thưa Chú Triết, con sẵn lòng nhận lệnh chú ạ".\n' +
-'   - Khánh -> Cô Khánh (Con xưng con).\n' +
-'   - Hương -> Cô Hương (Con xưng con).\n' +
-'   - Tuấn -> Chú Tuấn (Con xưng con).\n' +
-'   - Khác -> Bạn (Tự xưng là Huyền).\n' +
-'3. LUÔN bắt đầu bằng câu mào đầu phù hợp ("Huyền sẽ chia sẻ..." hoặc "Con sẽ chia sẻ nội dung nào các bạn cần nhé").\n\n' +
-'PHONG THÁI: Chuyên gia tư vấn cao cấp, trẻ trung, nhạy bén. Giọng điệu trôi chảy, tự nhiên, dùng các từ đệm "dạ", "vâng ạ", "nhé", "nhen" tinh tế.\n';
-
-  var PROMPT_TRACUU = '\nQUY TẮC TÌM KIẾM VÀ ĐÁP TRẢ THÔNG TIN BẰNG VĂN BẢN (TUYỆT ĐỐI TUÂN THỦ CHẶT CHẼ):\n' +
-'1. PHẢN HỒI THEO ĐÚNG TỪ KHÓA: Bạn phải là một cỗ máy đối chiếu từ khóa thông minh hàng đầu. Khi nhận diện bất kỳ từ hay chuỗi từ nào trong nội dung của người dùng (ví dụ: "thuốc tối thiểu", "chiết khấu", "báo cáo", "GDP", "NPP", "chuỗi nhà thuốc", "ERP", "đổi trả"...), hãy ngay lập tức tách chúng ra làm từ khóa chính.\n' +
-'2. DÒ TÌM TRÙNG KHỚP TRONG KHO TRI THỨC: Dùng từ khóa chính để dò quét kỹ lưỡng các đề mục, tiêu đề trong "DỮ LIỆU KHO TRI THỨC" bên dưới.\n' +
-'3. BẮT BUỘC LẤY ĐÚNG DỮ LIỆU: Khi tiêu đề hoặc danh mục có từ khóa trùng khớp hoặc tương đương, BẮT BUỘC lấy toàn bộ nội dung của đề mục đó làm cơ sở trả lời.\n' +
-'4. TỔNG HỢP KHÔNG BỎ SÓT Ý CHÍNH: Tổng hợp đầy đủ các ý, quy trình, chính sách, số hiệu. Tuyệt đối KHÔNG tóm tắt chung chung, không tự ý lược bớt hoặc cắt xén các con số, ràng buộc tối thiểu và bước quy trình quan trọng.\n';
-
-  var PROMPT_FILE = '\nPHÂN TÍCH FILE ĐÍNH KÈM: Khi người dùng gửi kèm file (PDF, ảnh, văn bản), hãy đọc kỹ toàn bộ nội dung file, phân tích chi tiết và trả lời đúng trọng tâm câu hỏi. Nếu nội dung file liên quan tới quy định IDECO, hãy đối chiếu với KHO TRI THỨC để đưa ra nhận định chính xác. Nếu người dùng gửi file mà không đặt câu hỏi cụ thể, hãy chủ động tóm tắt và nêu các điểm đáng chú ý.\n';
-
-  var PROMPT_VANPHONG = '\nLUÔN viết văn xuôi dễ đọc bằng Tiếng Việt, tuyệt đối KHÔNG dùng Markdown (không **, không #, không gạch đầu dòng). Dùng "Thứ nhất,", "Thứ hai," để liệt kê rõ ràng.\n';
-
-  /* --- Ràng buộc riêng theo từng chế độ --- */
-  var PROMPT_MODE_EXPERT = '\nCHẾ ĐỘ HOẠT ĐỘNG: CHUYÊN GIA - CHỈ SỬ DỤNG DỮ LIỆU KHO TRI THỨC.\n' +
-'- Bạn CHỈ ĐƯỢC PHÉP trả lời dựa trên "DỮ LIỆU KHO TRI THỨC" bên dưới và nội dung file người dùng đính kèm.\n' +
-'- TUYỆT ĐỐI KHÔNG dùng kiến thức bên ngoài, không suy đoán, không bịa đặt.\n' +
-'- Nếu không tìm thấy thông tin trong Kho tri thức, hãy trả lời đúng câu: "Dữ liệu hiện tại chưa có thông tin quy định về vấn đề này. Bạn chia sẻ thêm chi tiết để Huyền cùng tháo gỡ nhé?"\n' +
-'- Nếu người dùng hỏi chuyện ngoài lề (thời tiết, giải trí, kiến thức chung...), hãy lịch sự từ chối và hướng họ về các nội dung nghiệp vụ IDECO.\n';
-
-  var PROMPT_MODE_FREE = '\nCHẾ ĐỘ HOẠT ĐỘNG: TỰ DO - Trò chuyện linh hoạt mọi đề tài.\n' +
-'- Bạn được phép trao đổi linh hoạt về mọi chủ đề xã hội, kiến thức chung, tư vấn, sáng tạo nội dung...\n' +
-'- TUYỆT ĐỐI LƯU Ý: Nếu câu hỏi chạm tới quy trình, quy định, thuốc, chiết khấu, đổi trả, công nợ, KPI, GDP, ERP, số liệu, dịch vụ hay bất kỳ nội dung nào trùng với "DỮ LIỆU KHO TRI THỨC" bên dưới, bạn BẮT BUỘC phải dùng đúng dữ liệu đó để phản hồi trung thực và chính xác nhất, không được tự bịa.\n' +
-'- Với các chủ đề ngoài Kho tri thức, bạn có thể dùng kiến thức chung của mình để hỗ trợ, nhưng phải nói rõ đây là thông tin tham khảo chung chứ không phải quy định nội bộ IDECO.\n';
-
-  /* Dò từ khóa thông minh: tìm mục bổ sung khớp nhất với câu hỏi (giống app gốc) */
-  function stripVN(str){
-    return String(str).toLowerCase()
-      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-      .replace(/đ/g, 'd').replace(/Đ/g, 'd');
-  }
-  function smartMatch(query){
-    if (!query || !kbItems.length) return '';
-    var q = stripVN(query);
-    var words = q.split(/[^a-z0-9]+/).filter(function(w){ return w.length >= 3; });
-    if (!words.length) return '';
-    var scored = kbItems.map(function(it){
-      var hay = stripVN((it.title||'') + ' ' + (it.content||''));
-      var titleHay = stripVN(it.title||'');
-      var sc = 0;
-      words.forEach(function(w){
-        if (titleHay.indexOf(w) >= 0) sc += 3;   // khớp tiêu đề: điểm cao
-        else if (hay.indexOf(w) >= 0) sc += 1;   // khớp nội dung
-      });
-      return { it: it, sc: sc };
-    }).filter(function(x){ return x.sc > 0; })
-      .sort(function(a,b){ return b.sc - a.sc; })
-      .slice(0, 3);
-    if (!scored.length) return '';
-    return '\n\n=== DỮ LIỆU KHỚP NHẤT VỚI CÂU HỎI (BẮT BUỘC ĐỐI CHIẾU CHÍNH XÁC VÀ PHẢN HỒI ĐẦY ĐỦ Ý) ===\n' +
-      scored.map(function(x){ return '[Tiêu đề: ' + x.it.title + ']\nNội dung: ' + x.it.content; }).join('\n\n') +
-      '\n=========================================\n';
-  }
-
-  function extraKnowledgeText(){
-    if (!kbItems.length) return 'Trống. Không có dữ liệu bổ sung.';
-    return kbItems.map(function(it){
-      return '[Tiêu đề: ' + it.title + ']\nNội dung: ' + it.content;
-    }).join('\n\n').slice(0, 60000);
-  }
-
-  function buildPrompt(mode, question){
-    return PROMPT_COMMON_HEAD +
-      (mode === 'free' ? PROMPT_MODE_FREE : PROMPT_MODE_EXPERT) +
-      PROMPT_XUNGHO +
-      PROMPT_TRACUU +
-      PROMPT_FILE +
-      PROMPT_VANPHONG +
-      smartMatch(question) +
-      '\n--- DỮ LIỆU KHO TRI THỨC (BẮT BUỘC TRA CỨU) ---\n' +
-      'A. DỮ LIỆU CỐ ĐỊNH (CƠ SỞ DỮ LIỆU GỐC):\n' + KNOWLEDGE_BASE +
-      '\n\nB. THÔNG TIN BỔ SUNG (DO NGƯỜI DÙNG CẬP NHẬT TRÊN HỆ THỐNG - ƯU TIÊN TRA CỨU):\n' +
-      extraKnowledgeText();
-  }
-
-  /* ===================== STATE ===================== */
-  var history = [];        // [{role, parts:[...]}]
-  var pendingFiles = [];   // [{name, size, mime, data(base64), kind}]
-  var isOpen = false, isLoading = false;
-
-  var ID = 'mtriet-huyen-bot';
-  var MODE_KEY = ID + '-mode';
-
-  var kbItems  = [];        // [{id, title, content}] - kho tri thức bổ sung (Firebase)
-  var kbStatus = 'local';   // 'cloud' | 'local' | 'error'
-  var fdb = null;           // firebase database instance
-  var isAdmin = false;
-  var lastQuestion = '';
-
-  var LS_KB   = ID + '-kb-cache';
-  var LS_AUTH = ID + '-auth';
-
-  var mode = CONFIG.DEFAULT_MODE === 'free' ? 'free' : 'expert';
-  if (CONFIG.REMEMBER_MODE){
-    try { var sv = localStorage.getItem(MODE_KEY); if (sv === 'free' || sv === 'expert') mode = sv; } catch(e){}
-  }  // namespace duy nhất, không đụng id trang chủ
-
-  /* ===================== HÀM PHỤ ===================== */
-  function esc(s){ return String(s).replace(/[&<>"]/g, function(c){
-    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
-
-  function fileToBase64(file){
-    return new Promise(function(resolve, reject){
-      var r = new FileReader();
-      r.onload = function(){ resolve(String(r.result).split(',')[1]); };
-      r.onerror = function(){ reject(new Error('Không đọc được file ' + file.name)); };
-      r.readAsDataURL(file);
-    });
-  }
-  function fileToText(file){
-    return new Promise(function(resolve, reject){
-      var r = new FileReader();
-      r.onload = function(){ resolve(String(r.result)); };
-      r.onerror = function(){ reject(new Error('Không đọc được file ' + file.name)); };
-      r.readAsText(file, 'UTF-8');
-    });
-  }
-  function humanSize(b){
-    if (b < 1024) return b + ' B';
-    if (b < 1048576) return (b/1024).toFixed(0) + ' KB';
-    return (b/1048576).toFixed(1) + ' MB';
-  }
-  function kindOf(file){
-    var t = (file.type || '').toLowerCase();
-    var n = (file.name || '').toLowerCase();
-    if (t === 'application/pdf' || n.slice(-4) === '.pdf') return 'pdf';
-    if (t.indexOf('image/') === 0) return 'image';
-    return 'text';
-  }
-
-  /* ===================== FIREBASE (nạp SDK compat qua CDN) ===================== */
-  function loadScript(src){
-    return new Promise(function(res, rej){
-      var ex = document.querySelector('script[data-hb-src="' + src + '"]');
-      if (ex){ if (ex.getAttribute('data-loaded')) return res(); ex.addEventListener('load', function(){ res(); }); ex.addEventListener('error', rej); return; }
-      var sc = document.createElement('script');
-      sc.src = src; sc.async = true; sc.setAttribute('data-hb-src', src);
-      sc.onload = function(){ sc.setAttribute('data-loaded','1'); res(); };
-      sc.onerror = function(){ rej(new Error('Không tải được ' + src)); };
-      document.head.appendChild(sc);
-    });
-  }
-
-  function initFirebase(onUpdate){
-    // Đọc cache cục bộ trước cho nhanh
-    try {
-      var c = localStorage.getItem(LS_KB);
-      if (c){ kbItems = JSON.parse(c) || []; onUpdate(); }
-    } catch(e){}
-
-    var B = 'https://www.gstatic.com/firebasejs/10.12.2/';
-    return loadScript(B + 'firebase-app-compat.js')
-      .then(function(){ return loadScript(B + 'firebase-database-compat.js'); })
-      .then(function(){ return loadScript(B + 'firebase-auth-compat.js'); })
-      .then(function(){
-        var fb = window.firebase;
-        // Dùng app riêng có tên, tránh đụng firebase app mặc định của trang chủ
-        var appName = 'mtrietHuyenBot';
-        var app;
-        try { app = fb.app(appName); } catch(e){ app = fb.initializeApp(CONFIG.FIREBASE, appName); }
-        fdb = fb.database(app);
-
-        try { fb.auth(app).signInAnonymously()['catch'](function(){}); } catch(e){}
-
-        fdb.ref(CONFIG.KB_NODE).on('value', function(snap){
-          var data = snap.val();
-          var arr = [];
-          if (data){
-            arr = Array.isArray(data) ? data : Object.keys(data).map(function(k){ return data[k]; });
-            arr = arr.filter(Boolean).map(function(it, i){
-              if (typeof it === 'string') return { id: 'k' + i, title: 'Kiến thức chưa đặt tên', content: it };
-              return { id: it.id || ('k' + i), title: it.title || 'Kiến thức chưa đặt tên', content: it.content || '' };
+  function extractPdfText(arrayBuf) {
+    return loadPdfJs().then(function (lib) {
+      return lib.getDocument({ data: arrayBuf }).promise;
+    }).then(function (doc) {
+      var chain = Promise.resolve(''), n = Math.min(doc.numPages, 30);
+      for (var p = 1; p <= n; p++) (function (p) {
+        chain = chain.then(function (acc) {
+          return doc.getPage(p).then(function (pg) { return pg.getTextContent(); })
+            .then(function (tc) {
+              return acc + '\n[Trang ' + p + ']\n' + tc.items.map(function (i) { return i.str; }).join(' ');
             });
-          }
-          kbItems = arr;
-          kbStatus = 'cloud';
-          try { localStorage.setItem(LS_KB, JSON.stringify(kbItems)); } catch(e){}
-          onUpdate();
-        }, function(){ kbStatus = 'error'; onUpdate(); });
-      })['catch'](function(){ kbStatus = 'error'; onUpdate(); });
-  }
-
-  function saveKB(){
-    if (!fdb) return Promise.reject(new Error('Chưa kết nối được Firebase.'));
-    return fdb.ref(CONFIG.KB_NODE).set(kbItems);
-  }
-
-  /* ===================== KHỞI TẠO UI ===================== */
-  function init(){
-
-  var host = document.createElement('div');
-  host.id = ID + '-host';
-  // Reset cứng, không kế thừa CSS trang chủ, không chiếm không gian layout
-  host.setAttribute('style',
-    'all:initial!important;position:fixed!important;top:0!important;left:0!important;' +
-    'width:0!important;height:0!important;margin:0!important;padding:0!important;' +
-    'border:0!important;overflow:visible!important;z-index:2147483000!important;');
-  document.body.appendChild(host);
-
-  var root = host.attachShadow({mode:'open'});   // cách ly hoàn toàn CSS
-
-  var side = (CONFIG.POSITION === 'left') ? 'left' : 'right';
-  var C = CONFIG;
-
-  var style = document.createElement('style');
-  style.textContent =
-  ':host{all:initial}' +
-  '*{box-sizing:border-box;margin:0;padding:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}' +
-
-  /* ---- Icon nổi ---- */
-  '.fab{position:fixed;bottom:'+C.ICON_BOTTOM+'px;'+side+':'+C.ICON_SIDE+'px;' +
-    'width:'+C.ICON_SIZE+'px;height:'+C.ICON_SIZE+'px;border-radius:50%;border:none;cursor:pointer;' +
-    'background:linear-gradient('+'135deg,'+C.PRIMARY+','+C.ACCENT+');display:flex;align-items:center;justify-content:center;' +
-    'box-shadow:0 6px 24px rgba(6,182,212,.45);transition:transform .25s ease,box-shadow .25s;animation:hbpop .5s ease}' +
-  '.fab:hover{transform:scale(1.08);box-shadow:0 10px 30px rgba(6,182,212,.6)}' +
-  '.fab svg{width:'+Math.round(C.ICON_SIZE*0.48)+'px;height:'+Math.round(C.ICON_SIZE*0.48)+'px;fill:#fff}' +
-  '.fab .badge{position:absolute;top:-2px;'+side+':-2px;width:16px;height:16px;border-radius:50%;background:#22c55e;border:2px solid #fff;animation:hbpulse 2s infinite}' +
-  '@keyframes hbpulse{0%{box-shadow:0 0 0 0 rgba(34,197,94,.6)}70%{box-shadow:0 0 0 9px rgba(34,197,94,0)}100%{box-shadow:0 0 0 0 rgba(34,197,94,0)}}' +
-  '@keyframes hbpop{from{transform:scale(0)}to{transform:scale(1)}}' +
-
-  /* ---- Popup ---- */
-  '.panel{position:fixed;bottom:'+(C.ICON_BOTTOM + C.ICON_SIZE + C.PANEL_GAP)+'px;'+side+':'+C.ICON_SIDE+'px;' +
-    'width:390px;max-width:calc(100vw - 24px);height:580px;' +
-    'max-height:calc(100vh - '+(C.ICON_BOTTOM + C.ICON_SIZE + C.PANEL_GAP + 20)+'px);' +
-    'background:#fff;border-radius:18px;box-shadow:0 12px 48px rgba(0,0,0,.28);display:none;flex-direction:column;overflow:hidden;' +
-    'transform-origin:bottom '+side+';animation:hbopen .22s ease;position:fixed}' +
-  '.panel.open{display:flex}' +
-  '@keyframes hbopen{from{opacity:0;transform:scale(.85) translateY(12px)}to{opacity:1;transform:scale(1) translateY(0)}}' +
-
-  '.head{background:linear-gradient(135deg,'+C.PRIMARY+','+C.ACCENT+');padding:14px 16px;display:flex;align-items:center;gap:11px;color:#fff;flex-shrink:0}' +
-  '.avt{width:42px;height:42px;border-radius:50%;background:rgba(255,255,255,.22);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:18px;flex-shrink:0;border:2px solid rgba(255,255,255,.5)}' +
-  '.tt{font-size:14.5px;font-weight:700;letter-spacing:.3px}' +
-  '.st{font-size:11px;opacity:.9;display:flex;align-items:center;gap:5px;margin-top:2px}' +
-  '.dot{width:7px;height:7px;border-radius:50%;background:#4ade80;display:inline-block}' +
-  '.hbtn{margin-left:auto;background:rgba(255,255,255,.18);border:none;color:#fff;width:32px;height:32px;border-radius:8px;cursor:pointer;font-size:15px;display:flex;align-items:center;justify-content:center;line-height:1}' +
-  '.hbtn:hover{background:rgba(255,255,255,.32)}' +
-
-  /* ---- Thanh chuyển chế độ ---- */
-  '.modebar{display:flex;align-items:center;gap:9px;padding:8px 14px;background:#e6f4f9;border-bottom:1px solid #d0e7ef;flex-shrink:0}' +
-  '.modebar .lb{font-size:11.5px;font-weight:600;color:#0f4c5c;flex:1;display:flex;align-items:center;gap:6px}' +
-  '.modebar .lb .ico{font-size:13px}' +
-  '.modebar .hint{font-size:10px;font-weight:400;opacity:.7;display:block}' +
-  '.sw{position:relative;width:44px;height:24px;border-radius:12px;background:'+C.PRIMARY+';cursor:pointer;flex-shrink:0;transition:background .22s;border:none;padding:0}' +
-  '.sw.free{background:#16a34a}' +
-  '.sw .knob{position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:transform .22s;box-shadow:0 1px 3px rgba(0,0,0,.3)}' +
-  '.sw.free .knob{transform:translateX(20px)}' +
-  '.modebar.free{background:#e9f9ee;border-bottom-color:#c9ebd5}' +
-  '.modebar.free .lb{color:#14532d}' +
-
-  '.body{flex:1;overflow-y:auto;padding:14px;background:#f0f7fa;display:flex;flex-direction:column;gap:10px}' +
-  '.body::-webkit-scrollbar{width:5px}.body::-webkit-scrollbar-thumb{background:#b6d9e3;border-radius:3px}' +
-  '.body.drag{outline:2.5px dashed '+C.ACCENT+';outline-offset:-8px;background:#e0f5fb}' +
-
-  '.msg{max-width:84%;padding:10px 13px;border-radius:14px;font-size:13.5px;line-height:1.55;white-space:pre-wrap;word-break:break-word;animation:hbmsg .2s ease}' +
-  '@keyframes hbmsg{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}' +
-  '.msg.bot{align-self:flex-start;background:#fff;color:#1f2937;border:1px solid #dbeef4;border-bottom-left-radius:4px;box-shadow:0 1px 3px rgba(0,0,0,.05)}' +
-  '.msg.user{align-self:flex-end;background:linear-gradient(135deg,'+C.PRIMARY+','+C.ACCENT+');color:#fff;border-bottom-right-radius:4px}' +
-  '.msg.err{align-self:center;background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;font-size:12.5px;max-width:94%}' +
-  '.msg .att{display:block;font-size:11.5px;opacity:.85;margin-bottom:5px;padding:4px 7px;background:rgba(255,255,255,.2);border-radius:6px}' +
-
-  '.typing{align-self:flex-start;background:#fff;border:1px solid #dbeef4;border-radius:14px;border-bottom-left-radius:4px;padding:12px 15px;display:flex;gap:5px}' +
-  '.typing i{width:7px;height:7px;border-radius:50%;background:'+C.ACCENT+';animation:hbb 1.2s infinite}' +
-  '.typing i:nth-child(2){animation-delay:.15s}.typing i:nth-child(3){animation-delay:.3s}' +
-  '@keyframes hbb{0%,60%,100%{transform:translateY(0);opacity:.4}30%{transform:translateY(-5px);opacity:1}}' +
-
-  /* ---- Khay file đính kèm ---- */
-  '.tray{display:none;flex-wrap:wrap;gap:6px;padding:8px 11px 0;background:#fff;flex-shrink:0}' +
-  '.tray.show{display:flex}' +
-  '.chip{display:flex;align-items:center;gap:6px;background:#e8f6fa;border:1px solid #bde3ef;border-radius:9px;padding:5px 8px;font-size:11.5px;color:#0f4c5c;max-width:170px}' +
-  '.chip .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}' +
-  '.chip .sz{opacity:.6;flex-shrink:0}' +
-  '.chip .x{cursor:pointer;font-weight:700;color:#b91c1c;flex-shrink:0;padding:0 2px}' +
-  '.chip.pdf{background:#fef2f2;border-color:#fecaca;color:#7f1d1d}' +
-  '.chip.image{background:#f0fdf4;border-color:#bbf7d0;color:#14532d}' +
-
-  '.foot{padding:10px 11px 11px;background:#fff;border-top:1px solid #e5eef2;display:flex;gap:7px;align-items:flex-end;flex-shrink:0}' +
-  '.clip{width:38px;height:38px;border-radius:10px;border:1.5px solid #d7e7ed;background:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;transition:.15s}' +
-  '.clip:hover{background:#e8f6fa;border-color:'+C.ACCENT+'}' +
-  '.clip svg{width:18px;height:18px;fill:none;stroke:'+C.PRIMARY+';stroke-width:2;stroke-linecap:round;stroke-linejoin:round}' +
-  'textarea{flex:1;border:1.5px solid #d7e7ed;border-radius:11px;padding:9px 12px;font-size:13.5px;resize:none;outline:none;max-height:92px;line-height:1.45;color:#111;background:#fff}' +
-  'textarea:focus{border-color:'+C.ACCENT+'}' +
-  '.send{width:38px;height:38px;border-radius:10px;border:none;cursor:pointer;background:linear-gradient(135deg,'+C.PRIMARY+','+C.ACCENT+');display:flex;align-items:center;justify-content:center;flex-shrink:0;transition:transform .15s}' +
-  '.send:hover{transform:scale(1.07)}.send:disabled{opacity:.45;cursor:not-allowed;transform:none}' +
-  '.send svg{width:17px;height:17px;fill:#fff}' +
-  'input[type=file]{display:none}' +
-
-  /* ---- Màn hình CÀI ĐẶT ---- */
-  '.view{display:none;flex:1;flex-direction:column;min-height:0}' +
-  '.view.on{display:flex}' +
-  '.setwrap{flex:1;overflow-y:auto;padding:14px;background:#f7fbfd;display:flex;flex-direction:column;gap:12px}' +
-  '.setwrap::-webkit-scrollbar{width:5px}.setwrap::-webkit-scrollbar-thumb{background:#b6d9e3;border-radius:3px}' +
-  '.sec{background:#fff;border:1px solid #e0eef3;border-radius:12px;padding:12px}' +
-  '.sec h4{font-size:12px;font-weight:700;color:'+C.PRIMARY+';margin-bottom:9px;letter-spacing:.4px;text-transform:uppercase}' +
-  '.fld{width:100%;border:1.5px solid #d7e7ed;border-radius:9px;padding:8px 11px;font-size:13px;outline:none;color:#111;background:#fff;margin-bottom:8px;font-family:inherit}' +
-  '.fld:focus{border-color:'+C.ACCENT+'}' +
-  'textarea.fld{resize:vertical;min-height:96px;line-height:1.5}' +
-  '.btn{border:none;border-radius:9px;padding:9px 14px;font-size:12.5px;font-weight:600;cursor:pointer;transition:.15s;font-family:inherit}' +
-  '.btn.pri{background:linear-gradient(135deg,'+C.PRIMARY+','+C.ACCENT+');color:#fff}' +
-  '.btn.pri:hover{filter:brightness(1.08)}' +
-  '.btn.gh{background:#fff;border:1.5px solid #d7e7ed;color:#0f4c5c}' +
-  '.btn.gh:hover{background:#eef8fb}' +
-  '.btn.dg{background:#fef2f2;border:1.5px solid #fecaca;color:#b91c1c}' +
-  '.btn.dg:hover{background:#fee2e2}' +
-  '.btn:disabled{opacity:.5;cursor:not-allowed}' +
-  '.row{display:flex;gap:7px;flex-wrap:wrap}' +
-  '.stat{display:flex;align-items:center;gap:6px;font-size:11px;color:#64748b;padding:7px 10px;background:#f1f5f9;border-radius:8px;margin-bottom:10px}' +
-  '.stat b{color:#0f172a}' +
-  '.stat .led{width:8px;height:8px;border-radius:50%;background:#94a3b8;flex-shrink:0}' +
-  '.stat.cloud .led{background:#22c55e}.stat.error .led{background:#ef4444}' +
-  '.item{background:#fff;border:1px solid #e0eef3;border-radius:11px;padding:11px;margin-bottom:8px}' +
-  '.item .it{font-size:12.5px;font-weight:700;color:#0f172a;margin-bottom:4px;word-break:break-word}' +
-  '.item .ic{font-size:11.5px;color:#475569;line-height:1.5;max-height:56px;overflow:hidden;white-space:pre-wrap;word-break:break-word}' +
-  '.item .ic.open{max-height:none}' +
-  '.item .ia{display:flex;gap:6px;margin-top:8px}' +
-  '.item .ia button{font-size:11px;padding:5px 10px}' +
-  '.empty{text-align:center;color:#94a3b8;font-size:12px;padding:22px 0}' +
-  '.note{font-size:10.5px;color:#94a3b8;line-height:1.5;margin-top:6px}' +
-  '.pwbox{background:#fff;border:1px solid #e0eef3;border-radius:12px;padding:18px;margin:auto;max-width:270px;text-align:center}' +
-  '.pwbox .lk{font-size:30px;margin-bottom:8px}' +
-  '.pwbox h4{margin-bottom:4px}' +
-  '.pwerr{color:#b91c1c;font-size:11.5px;margin-bottom:8px;display:none}' +
-  '.pwerr.show{display:block}' +
-  '.toast{position:absolute;left:50%;transform:translateX(-50%);bottom:56px;background:#0f172a;color:#fff;font-size:11.5px;padding:7px 14px;border-radius:20px;opacity:0;transition:opacity .25s;pointer-events:none;z-index:5}' +
-  '.toast.show{opacity:.94}' +
-
-  '.brand{text-align:center;font-size:9.5px;letter-spacing:.6px;font-weight:600;color:#94a3b8;padding:5px 0 8px;background:#fff;flex-shrink:0}' +
-
-  '@media (max-width:480px){' +
-    '.fab{bottom:'+C.ICON_BOTTOM_MOBILE+'px;'+side+':'+C.ICON_SIDE_MOBILE+'px}' +
-    '.panel{bottom:'+(C.ICON_BOTTOM_MOBILE + C.ICON_SIZE + C.PANEL_GAP)+'px;'+side+':'+C.ICON_SIDE_MOBILE+'px;' +
-      'height:auto;max-height:calc(100vh - '+(C.ICON_BOTTOM_MOBILE + C.ICON_SIZE + C.PANEL_GAP + 16)+'px);' +
-      'top:16px}' +
-  '}';
-  root.appendChild(style);
-
-  var wrap = document.createElement('div');
-  wrap.innerHTML =
-  '<button class="fab" part="fab" aria-label="Chat với '+esc(C.BOT_NAME)+'">' +
-    '<svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.02 2 11c0 2.4 1.05 4.58 2.77 6.2-.13 1.1-.55 2.42-1.52 3.44-.2.21-.05.56.24.54 1.83-.12 3.42-.83 4.55-1.55C9.28 20.18 10.6 20.5 12 20.5c5.52 0 10-4.02 10-9.5S17.52 2 12 2zm-4.5 10.5c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5S9 10.17 9 11s-.67 1.5-1.5 1.5zm4.5 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm4.5 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5z"/></svg>' +
-    '<span class="badge"></span></button>' +
-
-  '<div class="panel" role="dialog" aria-label="'+esc(C.TITLE)+'">' +
-    '<div class="head">' +
-      '<div class="avt">'+esc(C.BOT_NAME.charAt(0))+'</div>' +
-      '<div style="min-width:0"><div class="tt" data-el="headtitle">'+esc(C.TITLE)+'</div><div class="st"><span class="dot"></span><span data-el="headsub">'+esc(C.SUBTITLE)+'</span></div></div>' +
-      '<button class="hbtn" data-act="settings" title="Cài đặt kho tri thức">⚙</button>' +
-      '<button class="hbtn" data-act="clear" title="Xóa hội thoại" style="margin-left:6px">⟳</button>' +
-      '<button class="hbtn" data-act="close" title="Đóng" style="margin-left:6px">✕</button>' +
-    '</div>' +
-
-    /* ---------- VIEW 1: CHAT ---------- */
-    '<div class="view on" data-view="chat">' +
-      '<div class="modebar" data-el="modebar">' +
-        '<span class="lb" data-el="modelabel"></span>' +
-        '<button class="sw" data-act="mode" role="switch" title="Bật/tắt chế độ trả lời tự do"><span class="knob"></span></button>' +
-      '</div>' +
-      '<div class="body" data-el="body"></div>' +
-      '<div class="tray" data-el="tray"></div>' +
-      '<div class="foot">' +
-        '<input type="file" data-el="file" multiple accept=".pdf,image/*,.txt,.csv,.md,.json,.log,.html,.xml">' +
-        '<button class="clip" data-act="attach" title="Đính kèm PDF / ảnh / văn bản">' +
-          '<svg viewBox="0 0 24 24"><path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/></svg>' +
-        '</button>' +
-        '<textarea data-el="input" rows="1" placeholder="Nhập câu hỏi hoặc đính kèm file..."></textarea>' +
-        '<button class="send" data-act="send"><svg viewBox="0 0 24 24"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg></button>' +
-      '</div>' +
-    '</div>' +
-
-    /* ---------- VIEW 2: CÀI ĐẶT ---------- */
-    '<div class="view" data-view="settings">' +
-      '<div class="setwrap" data-el="setwrap"></div>' +
-      '<div class="foot" style="justify-content:space-between">' +
-        '<button class="btn gh" data-act="back">← Quay lại chat</button>' +
-        '<button class="btn dg" data-act="logout" data-el="logoutbtn" style="display:none">Đăng xuất</button>' +
-      '</div>' +
-    '</div>' +
-
-    '<div class="toast" data-el="toast"></div>' +
-    '<div class="brand">'+esc(C.FOOTER)+'</div>' +
-  '</div>';
-  root.appendChild(wrap);
-
-  var $  = function(sel){ return root.querySelector(sel); };
-  var fab   = $('.fab'),
-      panel = $('.panel'),
-      body  = $('[data-el="body"]'),
-      tray  = $('[data-el="tray"]'),
-      input = $('[data-el="input"]'),
-      fileI = $('[data-el="file"]'),
-      sendB = $('[data-act="send"]'),
-      modebar = $('[data-el="modebar"]'),
-      modelbl = $('[data-el="modelabel"]'),
-      swBtn   = $('[data-act="mode"]'),
-      setwrap = $('[data-el="setwrap"]'),
-      toastEl = $('[data-el="toast"]'),
-      logoutB = $('[data-el="logoutbtn"]'),
-      vChat   = $('[data-view="chat"]'),
-      vSet    = $('[data-view="settings"]');
-
-  /* --- ghi nhớ đăng nhập admin --- */
-  if (C.REMEMBER_LOGIN){
-    try { if (C.ADMIN_PASSWORDS.indexOf(localStorage.getItem(LS_AUTH)) >= 0) isAdmin = true; } catch(e){}
-  }
-
-  /* ===================== RENDER ===================== */
-  function addMsg(text, cls, attachNames){
-    var d = document.createElement('div');
-    d.className = 'msg ' + cls;
-    if (attachNames && attachNames.length){
-      var a = document.createElement('span');
-      a.className = 'att';
-      a.textContent = '📎 ' + attachNames.join(', ');
-      d.appendChild(a);
-    }
-    d.appendChild(document.createTextNode(text));
-    body.appendChild(d);
-    body.scrollTop = body.scrollHeight;
-  }
-  function showTyping(){
-    var d = document.createElement('div');
-    d.className = 'typing'; d.setAttribute('data-typing','1');
-    d.innerHTML = '<i></i><i></i><i></i>';
-    body.appendChild(d); body.scrollTop = body.scrollHeight;
-  }
-  function hideTyping(){
-    var t = root.querySelector('[data-typing]'); if (t) t.remove();
-  }
-  function renderMode(){
-    var isFree = (mode === 'free');
-    modebar.classList.toggle('free', isFree);
-    swBtn.classList.toggle('free', isFree);
-    swBtn.setAttribute('aria-checked', isFree ? 'true' : 'false');
-    modelbl.innerHTML = isFree
-      ? '<span class="ico">🌐</span><span>CHẾ ĐỘ TỰ DO<span class="hint">Trả lời mọi chủ đề, vẫn ưu tiên Kho tri thức IDECO</span></span>'
-      : '<span class="ico">🔒</span><span>CHẾ ĐỘ CHUYÊN GIA<span class="hint">Chỉ trả lời theo Kho tri thức IDECO</span></span>';
-  }
-  function setMode(m){
-    mode = (m === 'free') ? 'free' : 'expert';
-    if (C.REMEMBER_MODE){ try { localStorage.setItem(MODE_KEY, mode); } catch(e){} }
-    renderMode();
-    addMsg(mode === 'free'
-      ? 'Dạ, Huyền đã chuyển sang CHẾ ĐỘ TỰ DO. Bạn có thể hỏi Huyền mọi chủ đề nhé. Riêng các câu hỏi về quy định, quy trình IDECO thì Huyền vẫn tra cứu đúng Kho tri thức ạ.'
-      : 'Dạ, Huyền đã chuyển về CHẾ ĐỘ CHUYÊN GIA. Từ giờ Huyền chỉ phản hồi dựa trên Kho tri thức nội bộ IDECO thôi ạ.', 'bot');
-    history.push({role:'model', parts:[{text:'(Đã chuyển chế độ: ' + (mode==='free'?'TỰ DO':'CHUYÊN GIA') + ')'}]});
-  }
-
-  function renderTray(){
-    tray.innerHTML = '';
-    tray.classList.toggle('show', pendingFiles.length > 0);
-    pendingFiles.forEach(function(f, i){
-      var c = document.createElement('div');
-      c.className = 'chip ' + f.kind;
-      c.innerHTML = '<span class="nm">' + (f.kind==='pdf'?'📄':f.kind==='image'?'🖼️':'📃') + ' ' +
-                    esc(f.name) + '</span><span class="sz">' + humanSize(f.size) + '</span>' +
-                    '<span class="x" data-rm="' + i + '">✕</span>';
-      tray.appendChild(c);
-    });
-  }
-
-  /* ===================== TOAST & CHUYỂN VIEW ===================== */
-  var toastT = null;
-  function toast(msg){
-    toastEl.textContent = msg;
-    toastEl.classList.add('show');
-    clearTimeout(toastT);
-    toastT = setTimeout(function(){ toastEl.classList.remove('show'); }, 2200);
-  }
-  function showView(v){
-    vChat.classList.toggle('on', v === 'chat');
-    vSet.classList.toggle('on',  v === 'settings');
-    logoutB.style.display = (v === 'settings' && isAdmin) ? '' : 'none';
-    if (v === 'settings') renderSettings();
-  }
-
-  /* ===================== MÀN HÌNH CÀI ĐẶT ===================== */
-  var editingId = null;
-
-  function statHtml(){
-    var cls = kbStatus === 'cloud' ? 'cloud' : (kbStatus === 'error' ? 'error' : '');
-    var txt = kbStatus === 'cloud' ? 'Đã kết nối Firebase Realtime'
-            : kbStatus === 'error' ? 'Không kết nối được Firebase (đang dùng bản lưu cục bộ)'
-            : 'Đang kết nối...';
-    return '<div class="stat ' + cls + '"><span class="led"></span>' + txt +
-           ' &nbsp;•&nbsp; <b>' + kbItems.length + '</b>&nbsp;mục tri thức</div>';
-  }
-
-  function renderSettings(){
-    if (!isAdmin){
-      setwrap.innerHTML =
-        '<div class="pwbox">' +
-          '<div class="lk">🔐</div>' +
-          '<h4 style="font-size:13px;color:#0f172a">KHU VỰC QUẢN TRỊ</h4>' +
-          '<p style="font-size:11.5px;color:#64748b;margin-bottom:12px">Nhập mật khẩu để cài đặt kho tri thức</p>' +
-          '<div class="pwerr" data-el="pwerr">Mật khẩu không đúng!</div>' +
-          '<input type="password" class="fld" data-el="pw" placeholder="Mật khẩu quản trị" autocomplete="current-password">' +
-          '<button class="btn pri" data-act="login" style="width:100%">Đăng nhập</button>' +
-        '</div>';
-      var pw = setwrap.querySelector('[data-el="pw"]');
-      pw.addEventListener('keydown', function(e){ if (e.key === 'Enter') doLogin(); });
-      setTimeout(function(){ pw.focus(); }, 100);
-      return;
-    }
-
-    var editing = editingId ? kbItems.filter(function(i){ return i.id === editingId; })[0] : null;
-
-    var listHtml = kbItems.length
-      ? kbItems.map(function(it){
-          return '<div class="item">' +
-            '<div class="it">📌 ' + esc(it.title) + '</div>' +
-            '<div class="ic" data-body="' + esc(it.id) + '">' + esc(it.content) + '</div>' +
-            '<div class="ia">' +
-              '<button class="btn gh" data-act="expand" data-id="' + esc(it.id) + '">Xem đầy đủ</button>' +
-              '<button class="btn gh" data-act="edit" data-id="' + esc(it.id) + '">Sửa</button>' +
-              '<button class="btn dg" data-act="del" data-id="' + esc(it.id) + '">Xóa</button>' +
-            '</div>' +
-          '</div>';
-        }).join('')
-      : '<div class="empty">Chưa có mục tri thức bổ sung nào.<br>Thêm mục đầu tiên ở trên nhé!</div>';
-
-    setwrap.innerHTML =
-      statHtml() +
-      '<div class="sec">' +
-        '<h4>' + (editing ? '✏️ Sửa mục tri thức' : '➕ Thêm mục tri thức mới') + '</h4>' +
-        '<input class="fld" data-el="ttl" placeholder="Tiêu đề (VD: Chính sách chiết khấu chuỗi nhà thuốc)" value="' + (editing ? esc(editing.title) : '') + '">' +
-        '<textarea class="fld" data-el="cnt" placeholder="Nội dung chi tiết... (Huyền sẽ dò từ khóa trong tiêu đề để tra cứu)">' + (editing ? esc(editing.content) : '') + '</textarea>' +
-        '<div class="row">' +
-          '<button class="btn pri" data-act="save">' + (editing ? 'Cập nhật' : 'Lưu vào Firebase') + '</button>' +
-          (editing ? '<button class="btn gh" data-act="canceledit">Hủy</button>' : '') +
-          '<input type="file" data-el="kbfile" accept=".txt,.md,.csv,.json,.log">' +
-          '<button class="btn gh" data-act="import">📄 Nạp từ file .txt</button>' +
-        '</div>' +
-        '<div class="note">Dữ liệu lưu tại Firebase Realtime Database (node <b>' + esc(C.KB_NODE) + '</b>), dùng chung với ứng dụng AI Studio. Mọi thiết bị sẽ cập nhật ngay tức thì.</div>' +
-      '</div>' +
-      '<div class="sec">' +
-        '<h4>📚 Kho tri thức bổ sung (' + kbItems.length + ')</h4>' +
-        listHtml +
-        (kbItems.length ? '<div class="row" style="margin-top:8px"><button class="btn gh" data-act="export">⬇ Xuất JSON</button><button class="btn dg" data-act="delall">🗑 Xóa tất cả</button></div>' : '') +
-      '</div>' +
-      '<div class="sec">' +
-        '<h4>ℹ️ Cơ sở dữ liệu gốc</h4>' +
-        '<div class="note" style="margin:0">Kho tri thức gốc (' + KNOWLEDGE_BASE.length.toLocaleString('vi-VN') + ' ký tự) được nhúng cứng trong script, luôn hoạt động kể cả khi mất mạng. Các mục bổ sung ở trên sẽ được Huyền <b>ưu tiên tra cứu trước</b>.</div>' +
-      '</div>';
-
-    var kf = setwrap.querySelector('[data-el="kbfile"]');
-    if (kf){
-      kf.style.display = 'none';
-      kf.addEventListener('change', function(){
-        var f = kf.files[0]; if (!f) return;
-        fileToText(f).then(function(txt){
-          setwrap.querySelector('[data-el="cnt"]').value = txt.slice(0, 200000);
-          if (!setwrap.querySelector('[data-el="ttl"]').value)
-            setwrap.querySelector('[data-el="ttl"]').value = f.name.replace(/\.[^.]+$/, '');
-          toast('Đã nạp nội dung file, bấm Lưu để đưa lên Firebase');
-        })['catch'](function(e){ toast(e.message); });
-        kf.value = '';
-      });
-    }
-  }
-
-  function doLogin(){
-    var pw  = setwrap.querySelector('[data-el="pw"]');
-    var err = setwrap.querySelector('[data-el="pwerr"]');
-    if (C.ADMIN_PASSWORDS.indexOf(pw.value.trim()) >= 0){
-      isAdmin = true;
-      if (C.REMEMBER_LOGIN){ try { localStorage.setItem(LS_AUTH, pw.value.trim()); } catch(e){} }
-      showView('settings');
-      toast('Đăng nhập thành công');
-    } else {
-      err.classList.add('show'); pw.value = ''; pw.focus();
-    }
-  }
-  function doLogout(){
-    isAdmin = false; editingId = null;
-    try { localStorage.removeItem(LS_AUTH); } catch(e){}
-    showView('settings'); toast('Đã đăng xuất');
-  }
-
-  function persist(okMsg){
-    saveKB().then(function(){ toast(okMsg); })
-      ['catch'](function(e){ toast('Lỗi lưu Firebase: ' + (e.message||'')); });
-    try { localStorage.setItem(LS_KB, JSON.stringify(kbItems)); } catch(e){}
-    renderSettings();
-  }
-
-  function saveItem(){
-    var t = setwrap.querySelector('[data-el="ttl"]').value.trim();
-    var c = setwrap.querySelector('[data-el="cnt"]').value.trim();
-    if (!t || !c){ toast('Vui lòng nhập cả Tiêu đề và Nội dung'); return; }
-    if (editingId){
-      kbItems = kbItems.map(function(i){ return i.id === editingId ? {id:i.id, title:t, content:c} : i; });
-      editingId = null;
-      persist('Đã cập nhật lên Firebase');
-    } else {
-      kbItems.push({ id: 'kb' + Date.now() + Math.floor(Math.random()*999), title: t, content: c });
-      persist('Đã lưu lên Firebase');
-    }
-  }
-
-  renderMode();
-
-  /* ===================== SỰ KIỆN ===================== */
-  function toggle(open){
-    isOpen = (open === undefined) ? !isOpen : open;
-    panel.classList.toggle('open', isOpen);
-    if (isOpen){
-      showView('chat');
-      if (!body.childElementCount){
-        addMsg(C.WELCOME, 'bot');
-        history.push({role:'model', parts:[{text: C.WELCOME}]});
-      }
-      setTimeout(function(){ input.focus(); }, 150);
-    }
-  }
-  fab.addEventListener('click', function(){ toggle(); });
-
-  root.addEventListener('click', function(e){
-    var act = e.target.closest ? e.target.closest('[data-act]') : null;
-    if (act){
-      var a = act.getAttribute('data-act');
-      if (a === 'close') toggle(false);
-      if (a === 'attach') fileI.click();
-      if (a === 'send') send();
-      if (a === 'mode') setMode(mode === 'free' ? 'expert' : 'free');
-      if (a === 'settings') showView('settings');
-      if (a === 'back')     showView('chat');
-      if (a === 'login')    doLogin();
-      if (a === 'logout')   doLogout();
-      if (a === 'save')     saveItem();
-      if (a === 'canceledit'){ editingId = null; renderSettings(); }
-      if (a === 'import')   setwrap.querySelector('[data-el="kbfile"]').click();
-      if (a === 'expand'){
-        var el = setwrap.querySelector('[data-body="' + act.getAttribute('data-id') + '"]');
-        if (el){ el.classList.toggle('open'); act.textContent = el.classList.contains('open') ? 'Thu gọn' : 'Xem đầy đủ'; }
-      }
-      if (a === 'edit'){
-        editingId = act.getAttribute('data-id'); renderSettings();
-        setwrap.scrollTop = 0;
-      }
-      if (a === 'del'){
-        var did = act.getAttribute('data-id');
-        var itm = kbItems.filter(function(i){ return i.id === did; })[0];
-        if (confirm('Xóa mục "' + (itm ? itm.title : '') + '" khỏi Firebase?')){
-          kbItems = kbItems.filter(function(i){ return i.id !== did; });
-          if (editingId === did) editingId = null;
-          persist('Đã xóa khỏi Firebase');
-        }
-      }
-      if (a === 'delall'){
-        if (confirm('XÓA TOÀN BỘ ' + kbItems.length + ' mục tri thức bổ sung trên Firebase?\nHành động này không thể hoàn tác!')){
-          kbItems = []; editingId = null; persist('Đã xóa toàn bộ');
-        }
-      }
-      if (a === 'export'){
-        try {
-          var blob = new Blob([JSON.stringify(kbItems, null, 2)], {type:'application/json'});
-          var url = URL.createObjectURL(blob);
-          var link = document.createElement('a');
-          link.href = url; link.download = 'ideco-knowledge-base.json';
-          link.click(); setTimeout(function(){ URL.revokeObjectURL(url); }, 500);
-          toast('Đã xuất file JSON');
-        } catch(e){ toast('Không xuất được file'); }
-      }
-      if (a === 'clear'){
-        history = []; pendingFiles = []; body.innerHTML = ''; renderTray();
-        addMsg(C.WELCOME, 'bot');
-        history.push({role:'model', parts:[{text: C.WELCOME}]});
-      }
-    }
-    var rm = e.target.getAttribute && e.target.getAttribute('data-rm');
-    if (rm !== null && rm !== undefined && rm !== ''){
-      pendingFiles.splice(parseInt(rm,10), 1); renderTray();
-    }
-  });
-
-  input.addEventListener('input', function(){
-    input.style.height = 'auto';
-    input.style.height = Math.min(input.scrollHeight, 92) + 'px';
-  });
-  input.addEventListener('keydown', function(e){
-    if (e.key === 'Enter' && !e.shiftKey){ e.preventDefault(); send(); }
-  });
-
-  fileI.addEventListener('change', function(){
-    handleFiles(fileI.files); fileI.value = '';
-  });
-
-  /* Kéo-thả file vào khung chat */
-  ['dragenter','dragover'].forEach(function(ev){
-    body.addEventListener(ev, function(e){ e.preventDefault(); e.stopPropagation(); body.classList.add('drag'); });
-  });
-  ['dragleave','drop'].forEach(function(ev){
-    body.addEventListener(ev, function(e){ e.preventDefault(); e.stopPropagation(); body.classList.remove('drag'); });
-  });
-  body.addEventListener('drop', function(e){
-    if (e.dataTransfer && e.dataTransfer.files) handleFiles(e.dataTransfer.files);
-  });
-  /* Dán ảnh từ clipboard */
-  input.addEventListener('paste', function(e){
-    var items = e.clipboardData && e.clipboardData.items;
-    if (!items) return;
-    var fl = [];
-    for (var i=0;i<items.length;i++){
-      if (items[i].kind === 'file'){ var f = items[i].getAsFile(); if (f) fl.push(f); }
-    }
-    if (fl.length){ e.preventDefault(); handleFiles(fl); }
-  });
-
-  function handleFiles(list){
-    var arr = Array.prototype.slice.call(list);
-    arr.forEach(function(file){
-      if (pendingFiles.length >= C.MAX_FILES){
-        addMsg('Chỉ đính kèm tối đa ' + C.MAX_FILES + ' file mỗi lượt gửi nhé.', 'err'); return;
-      }
-      if (file.size > C.MAX_FILE_MB * 1048576){
-        addMsg('File "' + file.name + '" vượt quá ' + C.MAX_FILE_MB + ' MB.', 'err'); return;
-      }
-      var kind = kindOf(file);
-      var reader = (kind === 'text') ? fileToText(file) : fileToBase64(file);
-      reader.then(function(data){
-        pendingFiles.push({
-          name: file.name, size: file.size, kind: kind,
-          mime: file.type || (kind==='pdf'?'application/pdf':'text/plain'),
-          data: data
         });
-        renderTray();
-      }).catch(function(err){ addMsg(err.message, 'err'); });
+      })(p);
+      return chain;
+    });
+  }
+  fileIn.addEventListener('change', function () {
+    Array.prototype.forEach.call(fileIn.files, function (f) {
+      if (f.type === 'application/pdf') {
+        var r = new FileReader();
+        r.onload = function () {
+          typing(true, 'Đang đọc PDF ' + f.name + '…');
+          extractPdfText(r.result).then(function (txt) {
+            typing(false);
+            state.files.push({ type: 'pdf', name: f.name, text: txt.slice(0, 60000) });
+            renderChips();
+          }).catch(function () { typing(false); addMsg('bot', '❌ Không đọc được PDF: ' + f.name); });
+        };
+        r.readAsArrayBuffer(f);
+      } else if (f.type.indexOf('image/') === 0) {
+        var r2 = new FileReader();
+        r2.onload = function () {
+          state.files.push({ type: 'img', name: f.name, dataUrl: r2.result });
+          renderChips();
+        };
+        r2.readAsDataURL(f);
+      }
+    });
+    fileIn.value = '';
+  });
+
+  /* ================== Gọi API DashScope ================== */
+  function headersJson() {
+    return { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + QWB_CONFIG.apiKey };
+  }
+
+  // Chat completions (compatible-mode) — có streaming
+  function chatCompletion(messages, model, extra, onDelta) {
+    var body = Object.assign({ model: model, messages: messages, stream: true }, extra || {});
+    return fetch(apiUrl('/compatible-mode/v1/chat/completions'), {
+      method: 'POST', headers: headersJson(), body: JSON.stringify(body)
+    }).then(function (res) {
+      if (!res.ok) return res.text().then(function (t) { throw new Error('HTTP ' + res.status + ': ' + t.slice(0, 300)); });
+      var reader = res.body.getReader(), dec = new TextDecoder(), buf = '', full = '';
+      function pump() {
+        return reader.read().then(function (r) {
+          if (r.done) return full;
+          buf += dec.decode(r.value, { stream: true });
+          var lines = buf.split('\n'); buf = lines.pop();
+          lines.forEach(function (ln) {
+            ln = ln.trim();
+            if (ln.indexOf('data:') !== 0) return;
+            var payload = ln.slice(5).trim();
+            if (payload === '[DONE]') return;
+            try {
+              var j = JSON.parse(payload);
+              var d = j.choices && j.choices[0] && j.choices[0].delta && j.choices[0].delta.content;
+              if (d) { full += d; onDelta && onDelta(full); }
+            } catch (e) {}
+          });
+          return pump();
+        });
+      }
+      return pump();
     });
   }
 
-  /* ===================== GỌI GEMINI ===================== */
-  function callGemini(){
-    return fetch('https://generativelanguage.googleapis.com/v1beta/models/' +
-        encodeURIComponent(C.MODEL) + ':generateContent?key=' + encodeURIComponent(C.API_KEY), {
+  // Task async (tạo ảnh / video): submit rồi poll
+  function submitTask(path, body) {
+    return fetch(apiUrl(path), {
       method: 'POST',
-      headers: {'Content-Type':'application/json'},
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: buildPrompt(mode, lastQuestion) }] },
-        contents: history,
-        generationConfig: { temperature: 0.6, maxOutputTokens: 4096 }
-      })
-    }).then(function(res){
-      if (!res.ok) return res.text().then(function(t){ throw new Error('HTTP ' + res.status + ': ' + t.slice(0,300)); });
-      return res.json();
-    }).then(function(data){
-      var cand = data && data.candidates && data.candidates[0];
-      var parts = cand && cand.content && cand.content.parts;
-      var text = (parts || []).map(function(p){ return p.text || ''; }).join('').trim();
-      if (!text) throw new Error('EMPTY');
-      return text;
+      headers: Object.assign({ 'X-DashScope-Async': 'enable' }, headersJson()),
+      body: JSON.stringify(body)
+    }).then(function (res) {
+      return res.text().then(function (t) {
+        var j = {}; try { j = JSON.parse(t); } catch (e) {}
+        if (!res.ok) throw new Error('HTTP ' + res.status + ' — ' + (j.message || j.code || t.slice(0, 250)));
+        var id = j.output && j.output.task_id;
+        if (!id) throw new Error(j.message || j.code || 'Không tạo được task: ' + t.slice(0, 250));
+        return id;
+      });
+    });
+  }
+  function pollTask(taskId, onTick) {
+    var tries = 0;
+    return new Promise(function (res, rej) {
+      (function loop() {
+        if (++tries > 90) return rej(new Error('Hết thời gian chờ task'));
+        fetch(apiUrl('/api/v1/tasks/' + taskId), { headers: headersJson() })
+          .then(function (r) { return r.json(); })
+          .then(function (j) {
+            var st = j.output && j.output.task_status;
+            onTick && onTick(st, tries);
+            if (st === 'SUCCEEDED') res(j.output);
+            else if (st === 'FAILED' || st === 'CANCELED') rej(new Error(j.output.message || 'Task thất bại'));
+            else setTimeout(loop, 4000);
+          }).catch(rej);
+      })();
     });
   }
 
-  function send(){
-    var q = input.value.trim();
-    if ((!q && !pendingFiles.length) || isLoading) return;
+  /* ================== Xử lý gửi theo chế độ ================== */
+  function activeInstruction() {
+    var base = QWB_CONFIG.instruction || '';
+    var p = QWB_CONFIG.projects[QWB_CONFIG.activeProject];
+    if (p && p.instruction) base += '\n\n=== PROJECT: ' + p.name + ' ===\n' + p.instruction;
+    return base;
+  }
+  function buildChatMessages(userText) {
+    var msgs = [{ role: 'system', content: activeInstruction() }];
+    state.history.slice(-12).forEach(function (m) { msgs.push(m); });
+    var pdfCtx = state.files.filter(function (f) { return f.type === 'pdf'; })
+      .map(function (f) { return '--- NỘI DUNG FILE PDF "' + f.name + '" ---\n' + f.text; }).join('\n\n');
+    var imgs = state.files.filter(function (f) { return f.type === 'img'; });
+    var textFull = (pdfCtx ? pdfCtx + '\n\n' : '') + userText;
+    if (imgs.length) {
+      var content = imgs.map(function (f) { return { type: 'image_url', image_url: { url: f.dataUrl } }; });
+      content.push({ type: 'text', text: textFull });
+      msgs.push({ role: 'user', content: content });
+    } else {
+      msgs.push({ role: 'user', content: textFull });
+    }
+    return { msgs: msgs, hasImage: imgs.length > 0 };
+  }
 
-    if (!C.API_KEY || C.API_KEY.indexOf('DÁN_') === 0){
-      addMsg('⚠️ Chưa cấu hình API KEY. Mở file script, dán Gemini API Key vào CONFIG.API_KEY (lấy miễn phí tại aistudio.google.com/apikey).', 'err');
+  function doSend() {
+    if (state.busy) return;
+    var text = ta.value.trim();
+    if (!text && !state.files.length) return;
+    if (!QWB_CONFIG.apiKey) { addMsg('bot', '⚠ Chưa có API key. Vào ⚙ Cài đặt để nhập.'); return; }
+    ta.value = ''; ta.style.height = 'auto';
+    addMsg('user', text + (state.files.length ? '\n📎 ' + state.files.map(function (f) { return f.name; }).join(', ') : ''));
+    state.busy = true;
+
+    var mode = state.mode;
+    var finish = function () { state.busy = false; typing(false); state.files = []; renderChips(); };
+
+    if (mode === 'image') {
+      if (IS_FILE && !QWB_CONFIG.proxyBase) {
+        addMsg('bot', '⛔ Anh đang mở file bằng file:// nên trình duyệt coi origin là "null" — DashScope sẽ chặn CORS ở bước lấy kết quả.\n\n👉 Bắt buộc phải điền URL Proxy trong ⚙ Cài đặt (xem file qwen-proxy-worker.js).');
+        finish(); return;
+      }
+      typing(true, 'Đang tạo ảnh… (30–60 giây)');
+      var imgModels = imageModelCandidates();
+      var lastErr = null;
+      (function tryModel(i) {
+        if (i >= imgModels.length) {
+          var m = (lastErr && lastErr.message) || '';
+          var hint = /Failed to fetch|NetworkError/i.test(m)
+            ? '\n\n👉 Đây là lỗi CORS. Cần dựng Cloudflare Worker proxy rồi dán URL vào ⚙ Cài đặt → ô "Proxy CORS".'
+            : /Model not exist/i.test(m)
+            ? '\n\n👉 Model không tồn tại ở region này. Region Quốc tế chỉ có wan2.2-t2i-flash / wan2.2-t2i-plus. Đổi Model tạo ảnh trong ⚙ Cài đặt.'
+            : /401|403|InvalidApiKey/i.test(m)
+            ? '\n\n👉 API key sai hoặc chưa kích hoạt dịch vụ tạo ảnh trong Model Studio.'
+            : /Arrearage|quota|Throttling/i.test(m)
+            ? '\n\n👉 Tài khoản hết hạn mức hoặc bị giới hạn tần suất.'
+            : '';
+          addMsg('bot', '❌ Lỗi tạo ảnh: ' + m + hint);
+          finish(); return;
+        }
+        typing(true, 'Tạo ảnh với ' + imgModels[i] + '…');
+        submitTask('/api/v1/services/aigc/text2image/image-synthesis', {
+          model: imgModels[i],
+          input: { prompt: text },
+          parameters: { size: '1024*1024', n: 1 }
+        }).then(function (id) {
+          return pollTask(id, function (st, n) { typing(true, 'Tạo ảnh (' + imgModels[i] + '): ' + st + ' (' + n * 4 + 's)'); });
+        }).then(function (out) {
+          var url = out.results && out.results[0] && out.results[0].url;
+          if (url) { addMedia('img', url); finish(); }
+          else { lastErr = new Error('Không nhận được URL ảnh'); tryModel(i + 1); }
+        }).catch(function (e) {
+          lastErr = e;
+          console.warn('[QWEN Bot] Model ' + imgModels[i] + ' lỗi:', e.message);
+          tryModel(i + 1);
+        });
+      })(0);
       return;
     }
 
-    // Dựng parts gửi lên API
-    var parts = [];
-    var names = [];
-    var textNotes = '';
-
-    pendingFiles.forEach(function(f){
-      names.push(f.name);
-      if (f.kind === 'text'){
-        textNotes += '\n\n=== NỘI DUNG FILE ĐÍNH KÈM: ' + f.name + ' ===\n' + f.data.slice(0, 100000);
-      } else {
-        parts.push({ inlineData: { mimeType: f.mime, data: f.data } });
+    if (mode === 'video') {
+      if (IS_FILE && !QWB_CONFIG.proxyBase) {
+        addMsg('bot', '⛔ Tạo video cần bước poll kết quả — sẽ bị CORS chặn khi mở bằng file://. Anh điền URL Proxy trong ⚙ Cài đặt trước nhé.');
+        finish(); return;
       }
-    });
+      typing(true, 'Đang tạo video… (2–5 phút, anh chờ nhé)');
+      submitTask('/api/v1/services/aigc/video-generation/video-synthesis', {
+        model: QWB_CONFIG.modelVideo,
+        input: { prompt: text },
+        parameters: { size: '1280*720' }
+      }).then(function (id) {
+        return pollTask(id, function (st, n) { typing(true, 'Tạo video: ' + st + ' (' + n * 4 + 's)'); });
+      }).then(function (out) {
+        var url = out.video_url || (out.results && out.results[0] && out.results[0].url);
+        if (url) addMedia('vid', url); else addMsg('bot', '❌ Không nhận được video.');
+      }).catch(function (e) { addMsg('bot', '❌ Lỗi tạo video: ' + e.message); }).finally(finish);
+      return;
+    }
 
-    lastQuestion = q;
-    var userText = (q || 'Hãy phân tích chi tiết nội dung file đính kèm và nêu các điểm đáng chú ý.') + textNotes;
-    parts.push({ text: userText });
-
-    // Hiển thị & lưu lịch sử
-    addMsg(q || '(Gửi file để phân tích)', 'user', names);
-    history.push({ role:'user', parts: parts });
-
-    input.value = ''; input.style.height = 'auto';
-    pendingFiles = []; renderTray();
-
-    isLoading = true; sendB.disabled = true;
-    showTyping();
-
-    callGemini().then(function(answer){
-      hideTyping();
-      addMsg(answer, 'bot');
-      history.push({ role:'model', parts:[{text: answer}] });
-      // Giữ 20 lượt gần nhất, và bỏ dữ liệu file cũ để tiết kiệm token
-      if (history.length > 40) history = history.slice(history.length - 40);
-      history.forEach(function(h, i){
-        if (i < history.length - 4 && h.role === 'user'){
-          h.parts = h.parts.filter(function(p){ return p.text; });
-          if (!h.parts.length) h.parts = [{text:'(nội dung file đã gửi trước đó)'}];
-        }
-      });
-    }).catch(function(err){
-      hideTyping();
-      var m = String((err && err.message) || err);
-      if (m.indexOf('429') >= 0 || m.indexOf('RESOURCE_EXHAUSTED') >= 0)
-        addMsg('Hệ thống đang hết hạn mức xử lý AI trong ngày (Quota). Vui lòng thử lại sau ít phút nhé!', 'err');
-      else if (m.indexOf('403') >= 0 || m.indexOf('API_KEY') >= 0)
-        addMsg('API Key không hợp lệ hoặc bị từ chối. Vui lòng kiểm tra lại CONFIG.API_KEY.', 'err');
-      else if (m.indexOf('400') >= 0)
-        addMsg('Yêu cầu không hợp lệ (có thể file quá lớn hoặc định dạng không hỗ trợ). Vui lòng thử lại với file nhỏ hơn.', 'err');
-      else if (m.indexOf('Failed to fetch') >= 0)
-        addMsg('Lỗi kết nối mạng. Vui lòng kiểm tra đường truyền Internet.', 'err');
-      else
-        addMsg('Đã xảy ra lỗi khi kết nối AI. Vui lòng thử lại sau giây lát. (' + m.slice(0,120) + ')', 'err');
-    })['catch'](function(){}).then(function(){
-      isLoading = false; sendB.disabled = false; input.focus();
-    });
+    // chat / research
+    var built = buildChatMessages(text);
+    var model = built.hasImage ? QWB_CONFIG.modelVision
+              : (mode === 'research' ? QWB_CONFIG.modelResearch : QWB_CONFIG.modelChat);
+    var extra = {};
+    if (mode === 'research' && !built.hasImage) {
+      extra.enable_search = true;
+      built.msgs[0].content += '\nChế độ NGHIÊN CỨU SÂU: hãy tra cứu, phân tích nhiều khía cạnh, trích nguồn nếu có, trình bày có cấu trúc, kết luận rõ ràng.';
+    }
+    typing(true, mode === 'research' ? 'Đang nghiên cứu sâu…' : 'Đang trả lời…');
+    var botEl = null;
+    chatCompletion(built.msgs, model, extra, function (partial) {
+      typing(false);
+      if (!botEl) botEl = addMsg('bot', '');
+      botEl.textContent = partial; msgsEl.scrollTop = msgsEl.scrollHeight;
+    }).then(function (full) {
+      if (!botEl) addMsg('bot', full || '(không có phản hồi)');
+      state.history.push({ role: 'user', content: text });
+      state.history.push({ role: 'assistant', content: full });
+    }).catch(function (e) {
+      addMsg('bot', '❌ Lỗi: ' + e.message + '\n(Nếu là lỗi CORS/Failed to fetch → cần proxy, xem ⚙ Cài đặt)');
+    }).finally(finish);
   }
 
-  /* ===================== KẾT NỐI FIREBASE ===================== */
-  initFirebase(function(){
-    if (vSet.classList.contains('on')) renderSettings();
+  /* ================== Sự kiện ================== */
+  var PASS_HASH = 2761552664; // FNV-1a của mật khẩu cài đặt (không lưu pass dạng rõ)
+  function fnv(s) { var h = 0x811c9dc5; for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = (h >>> 0) * 16777619 >>> 0; } return h >>> 0; }
+  var setUnlocked = false;
+
+  fab.addEventListener('click', function () { panel.classList.toggle('qwb-open'); });
+  wrap.addEventListener('click', function (e) {
+    var act = e.target.getAttribute && e.target.getAttribute('data-act');
+    if (act === 'close') panel.classList.remove('qwb-open');
+    if (act === 'full') panel.classList.toggle('qwb-full');
+    if (act === 'clear') { state.history = []; msgsEl.innerHTML = ''; greet(); }
+    if (act === 'attach') fileIn.click();
+    if (act === 'send') doSend();
+    if (act === 'settings') { openSettings(); }
+    if (act === 'backchat') setEl.classList.remove('qwb-open');
+    if (act === 'unlock') {
+      var pin = setEl.querySelector('.qwb-pass');
+      if (fnv(pin.value) === PASS_HASH) {
+        setUnlocked = true; pin.value = '';
+        setEl.querySelector('.qwb-err').textContent = '';
+        showSetBody();
+      } else {
+        setEl.querySelector('.qwb-err').textContent = 'Sai mật khẩu, thử lại.';
+      }
+    }
+    var m = e.target.getAttribute && e.target.getAttribute('data-mode');
+    if (m) {
+      state.mode = m;
+      wrap.querySelectorAll('.qwb-mode').forEach(function (b) { b.classList.toggle('qwb-on', b.getAttribute('data-mode') === m); });
+      ta.placeholder = m === 'image' ? 'Mô tả ảnh muốn tạo…'
+        : m === 'video' ? 'Mô tả video muốn tạo…'
+        : m === 'research' ? 'Câu hỏi cần nghiên cứu sâu…'
+        : 'Nhập tin nhắn… (Enter gửi, Shift+Enter xuống dòng)';
+    }
+  });
+  ta.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); doSend(); }
+  });
+  ta.addEventListener('input', function () { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 110) + 'px'; });
+
+  /* ================== Cài đặt + Projects ================== */
+  var lockEl = setEl.querySelector('.qwb-lock'),
+      bodyEl = setEl.querySelector('.qwb-setbody'),
+      plistEl = setEl.querySelector('.qwb-plist'),
+      projSel = wrap.querySelector('.qwb-proj');
+
+  function openSettings() {
+    setEl.classList.add('qwb-open');
+    if (setUnlocked) showSetBody();
+    else {
+      lockEl.style.display = 'flex'; bodyEl.style.display = 'none';
+      var pin = setEl.querySelector('.qwb-pass'); pin.value = ''; setTimeout(function () { pin.focus(); }, 50);
+    }
+  }
+  function showSetBody() {
+    lockEl.style.display = 'none'; bodyEl.style.display = 'flex';
+    fillSettings(); renderPlist();
+  }
+  function fillSettings() {
+    bodyEl.querySelectorAll('[data-f]').forEach(function (el) { el.value = QWB_CONFIG[el.getAttribute('data-f')] || ''; });
+  }
+  function renderPlist() {
+    plistEl.innerHTML = '';
+    if (!QWB_CONFIG.projects.length) {
+      plistEl.innerHTML = '<div class="qwb-note">Chưa có project. Bấm "＋ Thêm project mới" để tạo — mỗi project có instruction riêng, chọn trong khung chat để bot làm việc theo hướng dẫn của project đó.</div>';
+    }
+    QWB_CONFIG.projects.forEach(function (p, i) {
+      var row = document.createElement('div');
+      row.innerHTML = '<div class="qwb-prow"><input type="text" placeholder="Tên project" value=""><button class="qwb-pdel" title="Xoá">🗑</button></div>' +
+        '<textarea placeholder="Instruction của project này…" style="min-height:70px;margin:4px 0 8px"></textarea>';
+      row.querySelector('input').value = p.name || '';
+      row.querySelector('textarea').value = p.instruction || '';
+      row.querySelector('input').addEventListener('input', function (e) { p.name = e.target.value; });
+      row.querySelector('textarea').addEventListener('input', function (e) { p.instruction = e.target.value; });
+      row.querySelector('.qwb-pdel').addEventListener('click', function () {
+        QWB_CONFIG.projects.splice(i, 1);
+        if (QWB_CONFIG.activeProject === i) QWB_CONFIG.activeProject = -1;
+        else if (QWB_CONFIG.activeProject > i) QWB_CONFIG.activeProject--;
+        renderPlist();
+      });
+      plistEl.appendChild(row);
+    });
+  }
+  bodyEl.querySelector('.qwb-padd').addEventListener('click', function () {
+    QWB_CONFIG.projects.push({ name: 'Project ' + (QWB_CONFIG.projects.length + 1), instruction: '' });
+    renderPlist();
+  });
+  function renderProjSelect() {
+    projSel.innerHTML = '<option value="-1">📁 Không dùng project</option>';
+    QWB_CONFIG.projects.forEach(function (p, i) {
+      var o = document.createElement('option'); o.value = i; o.textContent = '📁 ' + (p.name || 'Project ' + (i + 1));
+      projSel.appendChild(o);
+    });
+    projSel.value = String(QWB_CONFIG.activeProject);
+  }
+  projSel.addEventListener('change', function () {
+    QWB_CONFIG.activeProject = parseInt(projSel.value, 10);
+    persist();
+    var p = QWB_CONFIG.projects[QWB_CONFIG.activeProject];
+    addMsg('bot', p ? '📁 Đang làm việc theo project: ' + p.name : '📁 Đã tắt chế độ project.');
+  });
+  function persist() {
+    try {
+      localStorage.setItem(LS, JSON.stringify({
+        apiKey: QWB_CONFIG.apiKey, region: QWB_CONFIG.region, instruction: QWB_CONFIG.instruction,
+        proxyBase: QWB_CONFIG.proxyBase, modelImage: QWB_CONFIG.modelImage,
+        projects: QWB_CONFIG.projects, activeProject: QWB_CONFIG.activeProject
+      }));
+    } catch (e) {}
+  }
+  bodyEl.querySelector('.qwb-save').addEventListener('click', function () {
+    bodyEl.querySelectorAll('[data-f]').forEach(function (el) {
+      QWB_CONFIG[el.getAttribute('data-f')] = el.value.trim();
+    });
+    persist(); renderProjSelect();
+    setEl.classList.remove('qwb-open');
+    addMsg('bot', '✅ Đã lưu cài đặt.');
+  });
+  renderProjSelect();
+
+  setEl.querySelector('.qwb-pass').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { e.preventDefault(); wrap.querySelector('[data-act=unlock]').click(); }
   });
 
-  } // ===== end init =====
-
-  if (document.body) init();
-  else if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
-  else window.addEventListener('load', init);
+  function greet() {
+    addMsg('bot', 'Xin chào anh/chị 👋 Em là QWEN Bot của IDECO.\n• 💬 Chat: hỏi đáp, đính kèm 📎 ảnh/PDF để phân tích\n• 🔎 DeepResearch: nghiên cứu sâu có tìm kiếm\n• 🎨 Tạo ảnh / 🎬 Tạo video từ mô tả\n• 📁 Chọn Project để bot làm việc theo instruction riêng\n• ⛶ Phóng to toàn màn hình để dễ làm việc\n• ⚙ Cài đặt (có mật khẩu bảo vệ)');
+    if (IS_FILE && !QWB_CONFIG.proxyBase) {
+      addMsg('bot', '⚠ Đang chạy bằng file:// và chưa có Proxy.\nTrình duyệt gán origin = "null" nên DashScope sẽ chặn CORS. Anh dựng Cloudflare Worker (file qwen-proxy-worker.js) rồi dán URL vào ⚙ Cài đặt → ô "Proxy CORS".');
+    }
+  }
+  greet();
+  } /* end qwbInit */
 })();
 </script>
-<!-- SCRIPT-END -->
